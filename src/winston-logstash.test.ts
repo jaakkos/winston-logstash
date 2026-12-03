@@ -117,6 +117,59 @@ describe('winston-logstash transport', function() {
       logger.log('info', 'hello world', {'default_meta_override': 'tada'});
     });
 
+    test('send BigInt metadata as strings instead of throwing', function(done) {
+      let nextFree = nextFreePort();
+
+      testServer = createTestServer(nextFree, function(data: Buffer) {
+        expect(data.toString()).toBe(
+          '{"count":"10","level":"info","message":"hello world","label":"test"}\n',
+        );
+        done();
+      });
+
+      logger = createLogger(nextFree);
+      expect(() => logger.log('info', 'hello world', {count: 10n})).not.toThrow();
+    });
+
+    test('send nested Error metadata with message and stack', function(done) {
+      let nextFree = nextFreePort();
+
+      testServer = createTestServer(nextFree, function(data: Buffer) {
+        const parsed = JSON.parse(data.toString());
+        expect(parsed.err.message).toBe('boom');
+        expect(parsed.err.name).toBe('Error');
+        expect(parsed.err.stack).toContain('boom');
+        done();
+      });
+
+      logger = createLogger(nextFree);
+      logger.log('info', 'hello world', {err: new Error('boom')});
+    });
+
+    test('send a fallback entry when metadata cannot be serialized', function(done) {
+      let nextFree = nextFreePort();
+      const meta = {};
+      Object.defineProperty(meta, 'broken', {
+        enumerable: true,
+        get() {
+          throw new Error('cannot read');
+        },
+      });
+
+      testServer = createTestServer(nextFree, function(data: Buffer) {
+        expect(JSON.parse(data.toString())).toEqual({
+          level: 'info',
+          message: 'hello world',
+          label: 'test',
+          serialization_error: 'cannot read',
+        });
+        done();
+      });
+
+      logger = createLogger(nextFree);
+      expect(() => logger.log('info', 'hello world', meta)).not.toThrow();
+    });
+
     test('reconnect after server closes the connection', function(done) {
       let response;
       let socketOnDataIterations = 0;
