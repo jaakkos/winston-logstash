@@ -11,7 +11,7 @@
   "dependencies": {},
   "devDependencies": {
     "jest": "30.5.2",
-    "winston": "2.4.3",
+    "winston": "2.4.7",
     "winston-logstash": "file:../../."
   },
   "overrides": {
