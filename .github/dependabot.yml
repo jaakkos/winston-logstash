@@ -38,6 +38,10 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(test)"
+    ignore:
+      # This bench exists to test against Winston 2.x; keep it off 3.x
+      - dependency-name: "winston"
+        update-types: ["version-update:semver-major"]
 
   # Test bench - Winston 3.x
   - package-ecosystem: "npm"
