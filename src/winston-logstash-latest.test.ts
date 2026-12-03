@@ -308,4 +308,35 @@ describe('winston-logstash-latest transport', () => {
     expect(mockManager.log).not.toHaveBeenCalled();
     expect(callback).toHaveBeenCalled();
   });
+
+  test('serializes BigInt and nested Error metadata without throwing', () => {
+    const transport = new LogstashTransport({host: 'localhost', port: 28777});
+    const callback = jest.fn();
+
+    expect(() => {
+      transport.log({level: 'info', message: 'hi', count: 10n, err: new Error('boom')}, callback);
+    }).not.toThrow();
+
+    const parsed = JSON.parse(mockManager.log.mock.calls[0][0]);
+    expect(parsed.count).toBe('10');
+    expect(parsed.err.message).toBe('boom');
+    expect(parsed.err.stack).toContain('boom');
+  });
+
+  test('sends a fallback entry when a value cannot be serialized', () => {
+    const transport = new LogstashTransport({host: 'localhost', port: 28777});
+    const callback = jest.fn();
+    const info = {
+      level: 'warn',
+      message: 'hi',
+      bad: {toJSON() {
+        throw new Error('cannot serialize');
+      }},
+    };
+
+    expect(() => transport.log(info, callback)).not.toThrow();
+
+    const parsed = JSON.parse(mockManager.log.mock.calls[0][0]);
+    expect(parsed).toEqual({level: 'warn', message: 'hi', serialization_error: 'cannot serialize'});
+  });
 });

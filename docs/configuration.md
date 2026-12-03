@@ -7,6 +7,9 @@ The transport automatically handles the following formatting:
 * **ANSI Color Stripping**: ANSI escape codes (from `winston.format.colorize()` etc.) are automatically removed before sending to Logstash.
 * **Circular Reference Handling**: Circular object references are replaced with `"[Circular]"` to prevent JSON serialization errors.
 * **Shared References**: Objects referenced multiple times are fully serialized at each location (no data loss).
+* **BigInt Values**: BigInt values are sent as strings (`10n` becomes `"10"`) instead of throwing.
+* **Error Objects in Metadata**: Error instances nested in metadata are sent with their `name`, `message`, `stack`, `cause` and own properties such as `code`, instead of an empty `{}`.
+* **Unserializable Entries**: If an entry still can't be serialized (for example a `toJSON` that throws), the transport sends `level`, `message` and a `serialization_error` field instead of crashing the application.
 
 ### Connection Options
 

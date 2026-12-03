@@ -9,6 +9,7 @@ const common = require('winston/lib/winston/common');
 import {Manager} from './manager';
 import type {LogstashOptions} from './types';
 import {type IConnection, PlainConnection, SecureConnection} from './connection';
+import {normalizeMeta, safeStringify} from './serialize';
 
 export class Logstash extends Transport {
   private node_name: string;
@@ -38,9 +39,19 @@ export class Logstash extends Transport {
       return callback(null, true);
     }
 
-    const logEntry = this.defaultTransform(level,
-      msg,
-      Object.assign({}, meta, this.meta_defaults));
+    const fullMeta = Object.assign({}, meta, this.meta_defaults);
+    let logEntry: string;
+    try {
+      logEntry = this.defaultTransform(level, msg, normalizeMeta(fullMeta));
+    } catch (error) {
+      // Never throw from log() because of a value that can't be serialized.
+      logEntry = safeStringify({
+        level: level,
+        message: msg,
+        label: this.label,
+        serialization_error: (error as Error)?.message ?? String(error),
+      });
+    }
 
     this.manager.log(logEntry, () => {
       callback(null, true);
