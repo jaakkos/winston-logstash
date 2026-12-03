@@ -67,6 +67,21 @@ declare module "types" {
          * Default: unset, Node.js uses `host` (historical behavior).
          */
         servername?: string;
+        /**
+         * Client private key as PEM content (string or Buffer) instead of a file
+         * path. Takes precedence over `ssl_key` when both are set.
+         */
+        ssl_key_content?: string | Buffer;
+        /**
+         * Client certificate as PEM content (string or Buffer) instead of a file
+         * path. Takes precedence over `ssl_cert` when both are set.
+         */
+        ssl_cert_content?: string | Buffer;
+        /**
+         * CA certificate(s) as PEM content (string, Buffer or an array of them)
+         * instead of a file path. Takes precedence over `ca` when both are set.
+         */
+        ca_content?: string | Buffer | Array<string | Buffer>;
     }
     export interface InstanceOptions extends ConnectionManagerOptions, SecureConnectionOptions {
         ssl_enable?: Boolean;
