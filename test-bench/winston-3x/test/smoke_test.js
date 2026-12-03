@@ -3,46 +3,11 @@
 // Requiring `winston-logstash` will expose
 // `winston.transports.Logstash`
 //
-const net = require('net');
+const {assertClient} = require('./logstash_client');
 const crypto = require('crypto');
 const winston = require('winston');
 const LogstashTransport =
   require('winston-logstash/lib/winston-logstash-latest');
-
-const assertClient = (port, expectedId) => {
-  return new Promise((resolve, reject) => {
-    const client = new net.Socket();
-    const timeout = setTimeout(() => {
-      client.destroy();
-      reject(new Error('Timeout waiting for message with id: ' + expectedId));
-    }, 10000);
-
-    client.connect(port, 'localhost', function() {
-      // Connected
-    });
-
-    client.on('data', function(data) {
-      const message = JSON.parse(data);
-      // Only resolve if this is the message we're looking for
-      if (message.message && message.message.includes(expectedId)) {
-        clearTimeout(timeout);
-        resolve(message);
-        client.destroy();
-      }
-      // Otherwise keep listening for the right message
-    });
-
-    client.on('close', function() {
-      // Connection closed
-    });
-
-    client.on('error', (error) => {
-      clearTimeout(timeout);
-      reject(error);
-      client.destroy();
-    });
-  });
-};
 
 describe('Ensure logstash is working', () => {
   it('should append for lines to file with secure logger', (done) => {
