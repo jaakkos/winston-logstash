@@ -144,7 +144,7 @@ export class SecureConnection extends Connection {
 
     // Warn if SSL verification is enabled but no CA is provided
     // This will likely fail with self-signed certificates
-    if (rejectUnauthorized && !ca) {
+    if (rejectUnauthorized && !ca && !options.ca_content) {
       console.warn(
         '[winston-logstash] SSL verification is enabled but no CA certificate provided. ' +
         'Connection will fail if the server uses a self-signed certificate. ' +
@@ -154,11 +154,12 @@ export class SecureConnection extends Connection {
     }
 
     const secureContextOptions: tls.ConnectionOptions = {
-      key: sslKey && readFileSync(sslKey),
-      cert: sslCert && readFileSync(sslCert),
+      // Inline PEM content (*_content) takes precedence over file paths.
+      key: options.ssl_key_content || (sslKey && readFileSync(sslKey)),
+      cert: options.ssl_cert_content || (sslCert && readFileSync(sslCert)),
       passphrase: sslPassphrase || undefined,
       rejectUnauthorized: rejectUnauthorized,
-      ca: ca && readFileSync(ca),
+      ca: options.ca_content || (ca && readFileSync(ca)),
     };
 
     // Only set when configured, so tls.connect keeps deriving it from host.

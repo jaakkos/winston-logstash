@@ -79,6 +79,11 @@ The transport automatically handles the following formatting:
   * **Required for self-signed certificates** - provide the CA that signed the server certificate.
   * If not provided, the system's trusted CAs are used for verification.
   * No default
+* `ssl_key_content`, `ssl_cert_content`, `ca_content`
+  * The same key, certificate and CA as PEM content (a string or Buffer) instead of a file path, e.g. when certificates come from environment variables or a secrets manager.
+  * `ca_content` also accepts an array of PEM strings or Buffers for several CAs.
+  * When both are set, the `*_content` option takes precedence over its file path option.
+  * No default
 * `ssl_passphrase`
   * Passphrase for the SSL key.
   * Only needed if the private key has a passphrase.
@@ -91,6 +96,17 @@ The transport automatically handles the following formatting:
   * Set it when `host` is not the name on the certificate, for example when connecting by IP address, through a private network address or an SSH tunnel.
   * Must be a host name, not an IP address.
   * Default: unset (Node.js uses `host`)
+
+#### Certificates from Environment Variables
+
+```js
+{
+  ssl_enable: true,
+  ca_content: process.env.LOGSTASH_CA_PEM,
+  ssl_key_content: process.env.LOGSTASH_CLIENT_KEY_PEM,   // only for client authentication
+  ssl_cert_content: process.env.LOGSTASH_CLIENT_CERT_PEM, // only for client authentication
+}
+```
 
 #### SSL with Self-Signed Certificates
 

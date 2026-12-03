@@ -2,6 +2,7 @@ import {Connection, PlainConnection, SecureConnection, ConnectionActions, Connec
 import net from 'net';
 import tls from 'tls';
 import {EventEmitter} from 'events';
+import {readFileSync} from 'fs';
 import {sslFilePath} from '../test/test_helper';
 
 jest.mock('net');
@@ -285,6 +286,66 @@ describe('Connection', () => {
         sslOptions.port,
         sslOptions.host,
         expect.objectContaining({servername: 'logstash.example.com'}));
+    });
+
+    describe('inline PEM content', () => {
+      const keyPem = readFileSync(sslFilePath('client.key'), 'utf8');
+      const certPem = readFileSync(sslFilePath('client.cert'), 'utf8');
+      const caPem = readFileSync(sslFilePath('ca.cert'), 'utf8');
+
+      test('uses *_content strings instead of file paths', () => {
+        const conn = new SecureConnection({
+          ...options,
+          ssl_key_content: keyPem,
+          ssl_cert_content: certPem,
+          ca_content: caPem,
+        });
+        const context = conn['secureContextOptions'];
+        expect(context.key).toBe(keyPem);
+        expect(context.cert).toBe(certPem);
+        expect(context.ca).toBe(caPem);
+      });
+
+      test('accepts Buffers and an array of CAs', () => {
+        const keyBuffer = Buffer.from(keyPem);
+        const conn = new SecureConnection({
+          ...options,
+          ssl_key_content: keyBuffer,
+          ssl_cert_content: Buffer.from(certPem),
+          ca_content: [caPem, Buffer.from(caPem)],
+        });
+        const context = conn['secureContextOptions'];
+        expect(context.key).toBe(keyBuffer);
+        expect(context.ca).toEqual([caPem, Buffer.from(caPem)]);
+      });
+
+      test('content takes precedence over file paths', () => {
+        const conn = new SecureConnection({
+          ...sslOptions,
+          ca: '/does/not/exist/ca.cert',
+          ca_content: caPem,
+          ssl_key_content: keyPem,
+        });
+        const context = conn['secureContextOptions'];
+        expect(context.ca).toBe(caPem);
+        expect(context.key).toBe(keyPem);
+        // Path options without content keep reading the file
+        expect(context.cert).toEqual(readFileSync(sslFilePath('client.cert')));
+      });
+
+      test('path options keep returning file Buffers when no content is set', () => {
+        const context = connection['secureContextOptions'];
+        expect(context.key).toEqual(readFileSync(sslFilePath('client.key')));
+        expect(context.cert).toEqual(readFileSync(sslFilePath('client.cert')));
+        expect(context.ca).toEqual(readFileSync(sslFilePath('ca.cert')));
+      });
+
+      test('does not warn about a missing CA when ca_content is set', () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        new SecureConnection({...options, ca_content: caPem});
+        expect(warnSpy).not.toHaveBeenCalled();
+        warnSpy.mockRestore();
+      });
     });
   });
 });
