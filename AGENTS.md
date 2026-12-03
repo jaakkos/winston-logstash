@@ -32,6 +32,7 @@ src/
 ├── winston-logstash-latest.ts # Winston 3.x transport
 ├── manager.ts               # Connection lifecycle & log buffering
 ├── connection.ts            # PlainConnection & SecureConnection
+├── serialize.ts             # Safe JSON serialization (circular refs, ANSI, BigInt, Error)
 └── types.d.ts               # TypeScript type definitions
 ```
 

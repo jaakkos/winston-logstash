@@ -39,9 +39,9 @@ export class Logstash extends Transport {
       return callback(null, true);
     }
 
-    const fullMeta = Object.assign({}, meta, this.meta_defaults);
     let logEntry: string;
     try {
+      const fullMeta = Object.assign({}, meta, this.meta_defaults);
       logEntry = this.defaultTransform(level, msg, normalizeMeta(fullMeta));
     } catch (error) {
       // Never throw from log() because of a value that can't be serialized.

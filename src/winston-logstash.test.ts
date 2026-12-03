@@ -146,6 +146,30 @@ describe('winston-logstash transport', function() {
       logger.log('info', 'hello world', {err: new Error('boom')});
     });
 
+    test('send a fallback entry when metadata cannot be serialized', function(done) {
+      let nextFree = nextFreePort();
+      const meta = {};
+      Object.defineProperty(meta, 'broken', {
+        enumerable: true,
+        get() {
+          throw new Error('cannot read');
+        },
+      });
+
+      testServer = createTestServer(nextFree, function(data: Buffer) {
+        expect(JSON.parse(data.toString())).toEqual({
+          level: 'info',
+          message: 'hello world',
+          label: 'test',
+          serialization_error: 'cannot read',
+        });
+        done();
+      });
+
+      logger = createLogger(nextFree);
+      expect(() => logger.log('info', 'hello world', meta)).not.toThrow();
+    });
+
     test('reconnect after server closes the connection', function(done) {
       let response;
       let socketOnDataIterations = 0;
