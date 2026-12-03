@@ -82,5 +82,14 @@
   },
   "dependencies": {
     "winston-transport": "^4.9.0"
+  },
+  "overrides": {
+    "glob": "^14.0.7",
+    "mocha": {
+      "minimatch": "^11.0.10"
+    },
+    "test-exclude": {
+      "minimatch": "^11.0.10"
+    }
   }
 }
