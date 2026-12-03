@@ -153,13 +153,18 @@ export class SecureConnection extends Connection {
       );
     }
 
-    const secureContextOptions = {
+    const secureContextOptions: tls.ConnectionOptions = {
       key: sslKey && readFileSync(sslKey),
       cert: sslCert && readFileSync(sslCert),
       passphrase: sslPassphrase || undefined,
       rejectUnauthorized: rejectUnauthorized,
       ca: ca && readFileSync(ca),
     };
+
+    // Only set when configured, so tls.connect keeps deriving it from host.
+    if (options.servername) {
+      secureContextOptions.servername = options.servername;
+    }
 
     return secureContextOptions;
   }

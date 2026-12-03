@@ -60,6 +60,13 @@ declare module "types" {
         ca?: string;
         ssl_passphrase?: string;
         rejectUnauthorized?: boolean;
+        /**
+         * Server name for SNI and for verifying the server certificate.
+         * Set it when `host` differs from the name on the certificate, e.g. when
+         * connecting by IP address, through a private address or a tunnel.
+         * Default: unset, Node.js uses `host` (historical behavior).
+         */
+        servername?: string;
     }
     export interface InstanceOptions extends ConnectionManagerOptions, SecureConnectionOptions {
         ssl_enable?: Boolean;
