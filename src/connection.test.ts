@@ -266,5 +266,25 @@ describe('Connection', () => {
       const conn = new SecureConnection(optionsWithPassphrase);
       expect(conn['secureContextOptions'].passphrase).toBe('secret-passphrase');
     });
+
+    test('does not set servername by default', () => {
+      MockedTls.connect.mockReturnValue(socket as any);
+      connection.connect();
+      expect(connection['secureContextOptions']).not.toHaveProperty('servername');
+      expect(MockedTls.connect).toHaveBeenCalledWith(
+        sslOptions.port,
+        sslOptions.host,
+        expect.not.objectContaining({servername: expect.anything()}));
+    });
+
+    test('passes servername to tls.connect when set', () => {
+      const conn = new SecureConnection({...sslOptions, servername: 'logstash.example.com'});
+      MockedTls.connect.mockReturnValue(socket as any);
+      conn.connect();
+      expect(MockedTls.connect).toHaveBeenCalledWith(
+        sslOptions.port,
+        sslOptions.host,
+        expect.objectContaining({servername: 'logstash.example.com'}));
+    });
   });
 });

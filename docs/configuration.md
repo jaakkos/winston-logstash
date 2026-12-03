@@ -86,6 +86,11 @@ The transport automatically handles the following formatting:
 * `rejectUnauthorized`
   * If true, the connection will reject any server certificate that is not authorized with the list of supplied CAs.
   * Default: `true`
+* `servername`
+  * Server name sent for SNI and used to verify the server certificate.
+  * Set it when `host` is not the name on the certificate, for example when connecting by IP address, through a private network address or an SSH tunnel.
+  * Must be a host name, not an IP address.
+  * Default: unset (Node.js uses `host`)
 
 #### SSL with Self-Signed Certificates
 
