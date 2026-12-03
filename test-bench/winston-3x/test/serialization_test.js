@@ -8,9 +8,40 @@ const LogstashTransport =
 const net = require('net');
 const crypto = require('crypto');
 
+// Logstash's tcp output writes events back to back without a delimiter, and
+// one TCP chunk can hold several events or part of one (the nested error's
+// stack makes events large), so split the stream into complete JSON objects.
+const extractEvents = (state, chunk) => {
+  const events = [];
+  for (const char of chunk) {
+    if (state.depth === 0 && char !== '{') {
+      continue;
+    }
+    state.current += char;
+    if (state.inString) {
+      if (state.escaped) {
+        state.escaped = false;
+      } else if (char === '\\') {
+        state.escaped = true;
+      } else if (char === '"') {
+        state.inString = false;
+      }
+    } else if (char === '"') {
+      state.inString = true;
+    } else if (char === '{') {
+      state.depth++;
+    } else if (char === '}' && --state.depth === 0) {
+      events.push(JSON.parse(state.current));
+      state.current = '';
+    }
+  }
+  return events;
+};
+
 const assertClient = (port, expectedId) => {
   return new Promise((resolve, reject) => {
     const client = new net.Socket();
+    const state = {current: '', depth: 0, inString: false, escaped: false};
     const timeout = setTimeout(() => {
       client.destroy();
       reject(new Error('Timeout waiting for message with id: ' + expectedId));
@@ -19,12 +50,14 @@ const assertClient = (port, expectedId) => {
     client.connect(port, 'localhost');
 
     client.on('data', function(data) {
-      const message = JSON.parse(data);
-      // Only resolve if this is the message we're looking for
-      if (message.message && message.message.includes(expectedId)) {
-        clearTimeout(timeout);
-        resolve(message);
-        client.destroy();
+      for (const message of extractEvents(state, data.toString())) {
+        // Only resolve if this is the message we're looking for
+        if (message.message && message.message.includes(expectedId)) {
+          clearTimeout(timeout);
+          resolve(message);
+          client.destroy();
+          return;
+        }
       }
     });
 
