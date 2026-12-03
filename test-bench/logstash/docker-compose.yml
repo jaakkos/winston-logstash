@@ -1,6 +1,9 @@
 services:
   logstash:
-    image: docker.elastic.co/logstash/logstash:8.17.0
+    # LOGSTASH_IMAGE picks a folder under images/ (8.x or latest). The
+    # Logstash version itself is pinned in that folder's Dockerfile so
+    # Dependabot can keep it current.
+    build: ./images/${LOGSTASH_IMAGE:-8.x}
     volumes:
       - type: bind
         source: ./logstash/config/logstash.yml

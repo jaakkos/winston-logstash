@@ -42,8 +42,9 @@ export function createTestServerWithRestart(port: number, onData: Function) {
 }
 
 export function createTestSecureServer(port: number, options: {
-  serverKey?: string
-  serverCert?: string, verify?: boolean
+  serverKey?: string,
+  serverCert?: string,
+  verify?: boolean
 }, onData: Function): tls.Server {
   const serverOptions = {
     host: 'localhost',

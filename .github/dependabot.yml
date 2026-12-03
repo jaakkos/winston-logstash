@@ -60,3 +60,22 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(test)"
+
+  # Test bench - Logstash 8.x (stays on 8.x; majors ignored)
+  - package-ecosystem: "docker"
+    directory: "/test-bench/logstash/images/8.x"
+    schedule:
+      interval: "monthly"
+    commit-message:
+      prefix: "deps(test)"
+    ignore:
+      - dependency-name: "*logstash/logstash"
+        update-types: ["version-update:semver-major"]
+
+  # Test bench - newest Logstash (follows new majors)
+  - package-ecosystem: "docker"
+    directory: "/test-bench/logstash/images/latest"
+    schedule:
+      interval: "monthly"
+    commit-message:
+      prefix: "deps(test)"

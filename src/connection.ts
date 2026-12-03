@@ -16,7 +16,7 @@ export enum ConnectionActions {
   Connecting = 'Connecting',
   Closing = 'Closing',
   Tranferring = 'Transferring',
-  HandlingError = 'HandlingError'
+  HandlingError = 'HandlingError',
 }
 
 export enum ConnectionEvents {
@@ -25,7 +25,7 @@ export enum ConnectionEvents {
   ClosedByServer = 'connection:closed:by-server',
   Error = 'connection:error',
   Timeout = 'connection:timeout',
-  Drain = 'connection:drain'
+  Drain = 'connection:drain',
 }
 
 export interface IConnection extends EventEmitter {
