@@ -10,8 +10,8 @@ jest.mock('tls');
 const MockedNet = net as jest.Mocked<typeof net>;
 const MockedTls = tls as jest.Mocked<typeof tls>;
 
-let socket: net.Socket & { emit: jest.Mock, readyState: string };
-let options: { host: string, port: number };
+let socket: net.Socket & {emit: jest.Mock, readyState: string};
+let options: {host: string, port: number};
 
 beforeEach(() => {
   MockedNet.Socket.mockClear();
@@ -19,7 +19,7 @@ beforeEach(() => {
 
   options = {host: 'localhost', port: 12345};
 
-  socket = new EventEmitter() as net.Socket & { emit: jest.Mock, readyState: string };
+  socket = new EventEmitter() as net.Socket & {emit: jest.Mock, readyState: string};
   socket.write = jest.fn().mockReturnValue(true);
   socket.removeAllListeners = jest.fn();
   socket.end = jest.fn();

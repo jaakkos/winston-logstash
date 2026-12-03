@@ -18,12 +18,23 @@ jobs:
       matrix:
         node-version: [18.x, 20.x, 22.x, 24.x, 26.x]
         winston-version: [2x, 3x]
+        logstash: [8.x]
+        # Also run against the newest Logstash on the current LTS Node.
+        include:
+          - node-version: 24.x
+            winston-version: 2x
+            logstash: latest
+          - node-version: 24.x
+            winston-version: 3x
+            logstash: latest
 
     steps:
       - uses: actions/checkout@v7
-      - name: Start containers for Winston ${{ matrix.winston-version }}
+      - name: Start Logstash ${{ matrix.logstash }} for Winston ${{ matrix.winston-version }}
         working-directory: ./test-bench/logstash/
-        run: docker compose -f "docker-compose.yml" up -d
+        env:
+          LOGSTASH_IMAGE: ${{ matrix.logstash }}
+        run: docker compose -f "docker-compose.yml" up -d --build
       # Babel 8 / TypeScript 7 need Node >= 20.19 / 22.12, so the library is
       # always built on Node 22 and then exercised on every supported runtime.
       - name: Use Node.js 22.x for building
