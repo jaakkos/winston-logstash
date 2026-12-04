@@ -33,7 +33,24 @@ export interface ConnectionManagerOptions {
    * Default: false — retry all errors (historical behavior).
    */
   retry_transient_errors_only?: boolean;
+  /**
+   * Opt-in bounded queue. When set (a positive integer), each log entry is
+   * acknowledged to winston as soon as it is queued, so an unreachable
+   * Logstash no longer applies backpressure to the logger and its other
+   * transports, and at most this many entries wait to be written; older or
+   * newer ones are dropped according to `queue_overflow_policy`.
+   * Default: unset — unbounded queue, entries acknowledged after the socket
+   * write (historical behavior).
+   */
+  max_queue_size?: number;
+  /**
+   * Which entries to drop when the queue is full (only with max_queue_size).
+   * Default: 'drop_oldest'.
+   */
+  queue_overflow_policy?: QueueOverflowPolicy;
 }
+
+export type QueueOverflowPolicy = 'drop_oldest' | 'drop_newest';
 
 
 /**
@@ -74,6 +91,8 @@ export interface FixedDelayStrategy {
  * in later versions; existing fields keep their meaning.
  */
 export interface LogstashTransportStats {
+  /** Entries dropped because the queue was full (only with max_queue_size). */
+  dropped: number;
   /** True after 'connected' (TLS handshake done) until the connection fails or closes. */
   connected: boolean;
   /** Log entries not yet written to the socket (including one in flight). */

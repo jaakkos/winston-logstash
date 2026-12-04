@@ -260,7 +260,7 @@ describe('Manager', () => {
   test('getStats reports connection state, queue length and retries', () => {
     (connection.readyToSend as jest.Mock).mockReturnValue(false);
     manager.log('queued', jest.fn());
-    expect(manager.getStats()).toEqual({connected: false, queueLength: 1, retries: 0});
+    expect(manager.getStats()).toEqual({connected: false, queueLength: 1, retries: 0, dropped: 0});
 
     manager.start();
     (connection.readyToSend as jest.Mock).mockReturnValue(true);
@@ -268,7 +268,7 @@ describe('Manager', () => {
 
     connection.emit(ConnectionEvents.Connected);
     // The entry counts until its socket write completes
-    expect(manager.getStats()).toEqual({connected: true, queueLength: 1, retries: 0});
+    expect(manager.getStats()).toEqual({connected: true, queueLength: 1, retries: 0, dropped: 0});
 
     const writeCallback = (connection.send as jest.Mock).mock.calls[0][1] as Function;
     writeCallback();

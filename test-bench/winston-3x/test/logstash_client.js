@@ -66,4 +66,40 @@ const assertClient = (port, expectedId) => {
   });
 };
 
-module.exports = {assertClient};
+// Collect `count` distinct events whose message contains `runId`. `onReady`
+// runs once the client is connected, so the test logs only after that.
+const collectClient = (port, runId, count, onReady) => {
+  return new Promise((resolve, reject) => {
+    const client = new net.Socket();
+    const state = {current: '', depth: 0, inString: false, escaped: false};
+    const seen = new Map();
+    const timeout = setTimeout(() => {
+      client.destroy();
+      reject(new Error(`Timeout: got ${seen.size} of ${count} events for ${runId}`));
+    }, 30000);
+
+    client.connect(port, 'localhost', onReady);
+
+    client.on('data', function(data) {
+      for (const message of extractEvents(state, data.toString())) {
+        if (message.message && message.message.includes(runId)) {
+          seen.set(message.message, message);
+          if (seen.size === count) {
+            clearTimeout(timeout);
+            client.destroy();
+            resolve([...seen.values()]);
+            return;
+          }
+        }
+      }
+    });
+
+    client.on('error', (error) => {
+      clearTimeout(timeout);
+      reject(error);
+      client.destroy();
+    });
+  });
+};
+
+module.exports = {assertClient, collectClient};

@@ -29,6 +29,8 @@ function serializeEntry(info: any): string {
   }
 }
 
+function noop() {}
+
 //
 // Inherit from `winston-transport` so you can take advantage
 // of the base functionality and `.exceptions.handle()`.
@@ -36,6 +38,7 @@ function serializeEntry(info: any): string {
 class LogstashTransport extends Transport {
   private manager: Manager;
   private connection: IConnection;
+  private readonly acknowledgeOnEnqueue: boolean;
   public name: string;
   constructor(options: LogstashTransportOptions) {
     super(options);
@@ -44,6 +47,8 @@ class LogstashTransport extends Transport {
 
     this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
     this.manager = new Manager(options, this.connection);
+    // Opt-in (max_queue_size): acknowledge entries when queued, not when written.
+    this.acknowledgeOnEnqueue = options.max_queue_size !== undefined;
     this.manager.on('error', this.onError.bind(this));
     // Re-emit connection lifecycle events for monitoring (see docs).
     // Emitted on the next tick: a listener that throws or calls close()
@@ -51,7 +56,7 @@ class LogstashTransport extends Transport {
     // events raised during construction must reach listeners attached
     // right after it.
     for (const event of FORWARDED_MANAGER_EVENTS) {
-      this.manager.on(event, () => process.nextTick(() => this.emit(event)));
+      this.manager.on(event, (...args: unknown[]) => process.nextTick(() => this.emit(event, ...args)));
     }
     this.manager.start();
   }
@@ -72,7 +77,12 @@ class LogstashTransport extends Transport {
 
     // Perform the writing to the remote service
     // Use safeStringify to handle circular references (e.g., Axios errors)
-    this.manager.log(serializeEntry(info), callback);
+    if (this.acknowledgeOnEnqueue) {
+      this.manager.log(serializeEntry(info), noop);
+      callback();
+    } else {
+      this.manager.log(serializeEntry(info), callback);
+    }
   }
 
   /**
