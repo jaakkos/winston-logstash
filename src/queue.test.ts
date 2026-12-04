@@ -25,7 +25,7 @@ describe('Manager bounded queue', () => {
   });
 
   describe('option validation', () => {
-    test.each([0, -1, 1.5, NaN, Infinity, '10', null])('rejects max_queue_size %p', (value) => {
+    test.each([0, -1, 1.5, NaN, Infinity, '10', true])('rejects max_queue_size %p', (value) => {
       expect(() => new Manager({max_queue_size: value as any}, createMockConnection()))
         .toThrow(/max_queue_size must be a positive integer/);
     });
@@ -43,6 +43,45 @@ describe('Manager bounded queue', () => {
         createMockConnection())).not.toThrow();
     });
   });
+
+  test('null max_queue_size and queue_overflow_policy count as unset', () => {
+    const manager = new Manager({max_queue_size: null as any, queue_overflow_policy: null as any},
+      createMockConnection());
+    for (let i = 0; i < 100; i++) {
+      manager.log('e' + i, jest.fn());
+    }
+    expect(manager.getStats()).toEqual(expect.objectContaining({queueLength: 100, dropped: 0}));
+  });
+
+  test('warns when queue_overflow_policy is set without max_queue_size', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      new Manager({queue_overflow_policy: 'drop_newest'}, createMockConnection());
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toMatch(/queue_overflow_policy has no effect without max_queue_size/);
+      warn.mockClear();
+      new Manager({max_queue_size: 5, queue_overflow_policy: 'drop_newest'}, createMockConnection());
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test.each(['drop_oldest', 'drop_newest'] as const)(
+    '%s: runs the dropped entry\'s callback once, asynchronously', (policy) => {
+      const manager = new Manager({max_queue_size: 1, queue_overflow_policy: policy}, createMockConnection());
+      const first = jest.fn();
+      const second = jest.fn();
+      manager.log('a', first);
+      manager.log('b', second);
+      const droppedCallback = policy === 'drop_oldest' ? first : second;
+      const keptCallback = policy === 'drop_oldest' ? second : first;
+
+      expect(droppedCallback).not.toHaveBeenCalled();
+      jest.runAllTicks();
+      expect(droppedCallback).toHaveBeenCalledTimes(1);
+      expect(keptCallback).not.toHaveBeenCalled();
+    });
 
   test('default: the queue is unbounded and nothing is dropped', () => {
     const manager = new Manager({}, createMockConnection());

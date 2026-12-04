@@ -13,6 +13,21 @@ const crypto = require('crypto');
 // Nothing listens here in the test-bench (Logstash uses 9777, 9888, 9999).
 const CLOSED_PORT = 9776;
 
+// Poll instead of a fixed sleep, so slow CI runners don't fail the tests.
+const waitFor = (condition, timeoutMs = 10000) => new Promise((resolve, reject) => {
+  const deadline = Date.now() + timeoutMs;
+  const check = () => {
+    if (condition()) {
+      resolve();
+    } else if (Date.now() > deadline) {
+      reject(new Error('Timed out waiting for condition'));
+    } else {
+      setTimeout(check, 20);
+    }
+  };
+  check();
+});
+
 class Counter extends Transport {
   constructor() {
     super();
@@ -42,19 +57,23 @@ describe('Bounded queue', () => {
       logger.info(`queue down ${i}`);
     }
 
-    setTimeout(() => {
+    const droppedTotal = () => dropped.reduce((sum, event) => sum + event.count, 0);
+    waitFor(() => counter.count === 200 && droppedTotal() === 150).then(() => {
       expect(counter.count).toBe(200);
       const stats = transport.getStats();
       expect(stats.queueLength).toBe(50);
       expect(stats.dropped).toBe(150);
-      expect(dropped.reduce((sum, event) => sum + event.count, 0)).toBe(150);
+      expect(droppedTotal()).toBe(150);
       expect(dropped.every((event) => event.reason === 'queue_full')).toBe(true);
       logger.close();
       done();
-    }, 500);
+    }).catch((error) => {
+      logger.close();
+      done(error);
+    });
   });
 
-  it('delivers every entry in order to a live Logstash', (done) => {
+  it('delivers every entry to a live Logstash', (done) => {
     const runId = crypto.randomUUID();
     const total = 500;
     let logger;
@@ -77,6 +96,9 @@ describe('Bounded queue', () => {
       expect(ids.has(`queue live ${runId} ${total - 1}`)).toBe(true);
       logger.close();
       done();
-    }).catch(done);
+    }).catch((error) => {
+      logger?.close();
+      done(error);
+    });
   });
 });

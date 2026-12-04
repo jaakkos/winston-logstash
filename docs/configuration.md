@@ -134,15 +134,16 @@ By default the queue is unbounded and a log call is acknowledged to winston only
 
 Set `max_queue_size` to opt in to a bounded queue:
 
-* `max_queue_size`: a positive integer. Each entry is acknowledged as soon as it is queued, so winston and its other transports keep flowing while Logstash is down, and at most this many entries wait to be written. Unset by default (unbounded, historical behavior).
+* `max_queue_size`: a positive integer. Each entry is acknowledged as soon as it is queued, so winston and its other transports keep flowing while Logstash is down, and at most this many entries wait to be written (plus the one whose write is in flight, so `getStats().queueLength` can be `max_queue_size + 1`). Unset or `null` by default (unbounded, historical behavior).
 * `queue_overflow_policy`: which entries to drop when the queue is full. `'drop_oldest'` (default) removes the oldest waiting entry to make room; `'drop_newest'` discards the new entry. The entry whose write is in flight is never dropped.
 
-Invalid values throw a `TypeError` when the transport is created.
+Invalid values throw a `TypeError` when the transport is created. `queue_overflow_policy` without `max_queue_size` has no effect and logs a warning.
 
 Things to know:
 
-* Acknowledged no longer means delivered. An entry still in the queue when the process exits, or dropped because the queue was full, is lost. Listen to `dropped` and read `getStats().dropped` to see how many.
-* Memory is bounded by `max_queue_size` times the size of your entries.
+* Acknowledged no longer means delivered. Winston's `finish` event and log callbacks fire once entries are queued, not written. An entry dropped because the queue was full is lost; listen to `dropped` and read `getStats().dropped` to see how many.
+* `close()` does not wait for the queue: entries still waiting when the transport is closed or the process exits are lost. Check `getStats().queueLength` before shutting down if this matters.
+* Memory is bounded by `max_queue_size` (plus one) times the size of your entries.
 * Entries are written in the order they were logged.
 
 ``` js

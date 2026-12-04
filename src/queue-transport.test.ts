@@ -16,6 +16,18 @@ async function closedPort(): Promise<number> {
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Poll instead of a fixed sleep, so slow CI runners don't fail the tests.
+async function waitFor(condition: () => boolean, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      throw new Error('Timed out waiting for condition');
+    }
+    await sleep(10);
+  }
+}
 
 type Created = {transport: any; log: (message: string) => Promise<void> | void; calls: () => number};
 
@@ -105,7 +117,7 @@ describe.each(variants)('%s transport with max_queue_size', (_name, create) => {
     for (let i = 0; i < 200; i++) {
       created.log('ordered ' + i);
     }
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await waitFor(() => lines.length >= 200);
 
     expect(lines.map((line) => JSON.parse(line).message))
       .toEqual(Array.from({length: 200}, (_v, i) => 'ordered ' + i));
@@ -127,7 +139,7 @@ describe('Winston 3.x: other transports keep logging while Logstash is down', ()
 
   const winston3 = require('winston3');
 
-  async function run(extraOptions: object) {
+  async function run(extraOptions: object, expected: number) {
     const counter = new Counter();
     const logstash = new LogstashTransport({
       host: '127.0.0.1',
@@ -139,16 +151,17 @@ describe('Winston 3.x: other transports keep logging while Logstash is down', ()
     for (let i = 0; i < 100; i++) {
       logger.info('message ' + i);
     }
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await waitFor(() => counter.count >= expected);
+    await sleep(50); // nothing more arrives after that
     logstash.close();
     return counter.count;
   }
 
   test('default: the stall is unchanged (documents current behaviour)', async () => {
-    expect(await run({})).toBe(16);
+    expect(await run({}, 16)).toBe(16);
   });
 
   test('with max_queue_size the other transport receives every message', async () => {
-    expect(await run({max_queue_size: 1000})).toBe(100);
+    expect(await run({max_queue_size: 1000}, 100)).toBe(100);
   });
 });
