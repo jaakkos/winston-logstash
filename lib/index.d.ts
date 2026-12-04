@@ -54,6 +54,23 @@ declare module "types" {
         /** How long to wait before each retry in ms. */
         delayBeforeRetryMs: number;
     }
+    /**
+     * Snapshot returned by the transport's getStats(). New fields may be added
+     * in later versions; existing fields keep their meaning.
+     */
+    export interface LogstashTransportStats {
+        /** True after 'connected' (TLS handshake done) until the connection fails or closes. */
+        connected: boolean;
+        /** Log entries not yet written to the socket (including one in flight). */
+        queueLength: number;
+        /** Connection attempts since the last successful connection. */
+        retries: number;
+        /**
+         * True while the transport drops logs: after it went OFFLINE, or when it
+         * was created with `silent: true`.
+         */
+        silent: boolean;
+    }
     export interface SecureConnectionOptions extends ConnectionOptions {
         ssl_key?: string;
         ssl_cert?: string;
@@ -170,6 +187,7 @@ declare module "manager" {
         private nextRetryDelayMs;
         private retryTimeout?;
         private isFlushing;
+        private isConnected;
         private connectionCallbacks;
         constructor(options: ConnectionManagerOptions, connection: IConnection);
         private addEventListeners;
@@ -180,6 +198,14 @@ declare module "manager" {
         private shouldTryToReconnect;
         private onConnectionError;
         private retry;
+        /**
+         * Connection and queue state for the transports' getStats().
+         */
+        getStats(): {
+            connected: boolean;
+            queueLength: number;
+            retries: number;
+        };
         setConnection(connection: IConnection): void;
         start(): void;
         log(entry: string, callback: Function): void;
@@ -189,7 +215,7 @@ declare module "manager" {
 }
 declare module "winston-logstash-latest" {
     import Transport from 'winston-transport';
-    import { LogstashTransportOptions } from "types";
+    import { LogstashTransportOptions, LogstashTransportStats } from "types";
     class LogstashTransport extends Transport {
         private manager;
         private connection;
@@ -197,13 +223,18 @@ declare module "winston-logstash-latest" {
         constructor(options: LogstashTransportOptions);
         onError(error: Error): void;
         log(info: any, callback: Function): any;
+        /**
+         * A snapshot of the connection and queue state. Returns a new object on
+         * each call.
+         */
+        getStats(): LogstashTransportStats;
         close(): void;
     }
     export = LogstashTransport;
 }
 declare module "winston-logstash" {
     import { Transport } from 'winston';
-    import { LogstashOptions } from "types";
+    import { LogstashOptions, LogstashTransportStats } from "types";
     export class Logstash extends Transport {
         private node_name;
         private json;
@@ -214,6 +245,11 @@ declare module "winston-logstash" {
         constructor(options: LogstashOptions);
         log(level: any, msg: string, meta: Object, callback: Function): any;
         onError(error: Error): void;
+        /**
+         * A snapshot of the connection and queue state. Returns a new object on
+         * each call.
+         */
+        getStats(): LogstashTransportStats;
         close(): void;
         private defaultTransform;
     }

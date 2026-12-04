@@ -7,7 +7,8 @@
 import {Transport} from 'winston';
 const common = require('winston/lib/winston/common');
 import {Manager} from './manager';
-import type {LogstashOptions} from './types';
+import {FORWARDED_MANAGER_EVENTS} from './events';
+import type {LogstashOptions, LogstashTransportStats} from './types';
 import {type IConnection, PlainConnection, SecureConnection} from './connection';
 import {normalizeMeta, safeStringify} from './serialize';
 
@@ -31,6 +32,14 @@ export class Logstash extends Transport {
     this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
     this.manager = new Manager(options, this.connection);
     this.manager.on('error', this.onError.bind(this));
+    // Re-emit connection lifecycle events for monitoring (see docs).
+    // Emitted on the next tick: a listener that throws or calls close()
+    // must not run in the middle of the Manager's own state changes, and
+    // events raised during construction must reach listeners attached
+    // right after it.
+    for (const event of FORWARDED_MANAGER_EVENTS) {
+      this.manager.on(event, () => process.nextTick(() => this.emit(event)));
+    }
     this.manager.start();
   }
 
@@ -63,6 +72,14 @@ export class Logstash extends Transport {
   onError(error: Error) {
     this.silent = true;
     this.emit('error', error);
+  }
+
+  /**
+   * A snapshot of the connection and queue state. Returns a new object on
+   * each call.
+   */
+  getStats(): LogstashTransportStats {
+    return {...this.manager.getStats(), silent: this.silent === true};
   }
 
   close() {

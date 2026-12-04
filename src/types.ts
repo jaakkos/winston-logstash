@@ -69,6 +69,24 @@ export interface FixedDelayStrategy {
   delayBeforeRetryMs: number;
 }
 
+/**
+ * Snapshot returned by the transport's getStats(). New fields may be added
+ * in later versions; existing fields keep their meaning.
+ */
+export interface LogstashTransportStats {
+  /** True after 'connected' (TLS handshake done) until the connection fails or closes. */
+  connected: boolean;
+  /** Log entries not yet written to the socket (including one in flight). */
+  queueLength: number;
+  /** Connection attempts since the last successful connection. */
+  retries: number;
+  /**
+   * True while the transport drops logs: after it went OFFLINE, or when it
+   * was created with `silent: true`.
+   */
+  silent: boolean;
+}
+
 export interface SecureConnectionOptions extends ConnectionOptions {
   ssl_key?: string;
   ssl_cert?: string;
