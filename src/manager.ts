@@ -11,6 +11,8 @@ import type {ConnectionManagerOptions, QueueOverflowPolicy, RetryStrategy} from 
 import {isTransientConnectionError} from './retryable-error';
 
 const DEFAULT_INITIAL_DELAY_MS = 100;
+// Largest delay setTimeout accepts (2^31 - 1 ms); larger values fire at once.
+const MAX_TIMEOUT_MS = 2147483647;
 const MAX_RETRIES_OFFLINE_MESSAGE =
   'Max retries reached, transport in silent mode, OFFLINE';
 const NON_RETRYABLE_OFFLINE_MESSAGE =
@@ -34,6 +36,13 @@ export class Manager extends EventEmitter {
   private readonly overflowPolicy: QueueOverflowPolicy = 'drop_oldest';
   private droppedTotal = 0;
   private droppedSinceLastEvent = 0;
+  // Graceful shutdown (opt-in via close_timeout_ms); 0 means close at once.
+  private readonly closeTimeoutMs: number = 0;
+  private drainState: 'open' | 'draining' | 'closed' = 'open';
+  private drainCallbacks: Array<() => void> = [];
+  private drainDeadline?: ReturnType<typeof setTimeout>;
+  // Set when the transport went OFFLINE: nothing will be written any more.
+  private isOffline = false;
 
   private connectionCallbacks: Map<ConnectionEvents, (e:Error) => void> = new Map<ConnectionEvents, () => void>;
 
@@ -72,6 +81,16 @@ export class Manager extends EventEmitter {
         console.warn('[winston-logstash] queue_overflow_policy has no effect without max_queue_size; ' +
           'the queue stays unbounded.');
       }
+    }
+
+    if (options?.close_timeout_ms != null) {
+      const timeout = options.close_timeout_ms;
+      if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 0 || timeout > MAX_TIMEOUT_MS) {
+        throw new TypeError(
+          `[winston-logstash] close_timeout_ms must be a non-negative number of milliseconds up to ${MAX_TIMEOUT_MS}, ` +
+          `got ${String(timeout)}`);
+      }
+      this.closeTimeoutMs = timeout;
     }
 
     // Initialize retry strategy: explicit retryStrategy takes precedence,
@@ -151,6 +170,9 @@ export class Manager extends EventEmitter {
     } else {
       this.removeEventListeners();
       this.connection?.close();
+      this.isOffline = true;
+      // A graceful close in progress has nothing left to wait for.
+      process.nextTick(() => this.checkDrained());
       const offlineError = this.isRetryableError(error) ?
         new Error(MAX_RETRIES_OFFLINE_MESSAGE) :
         Object.assign(new Error(NON_RETRYABLE_OFFLINE_MESSAGE), {cause: error});
@@ -246,7 +268,73 @@ export class Manager extends EventEmitter {
     }
   }
 
-  close() {
+  /**
+   * Close the connection. By default the socket is closed at once. With
+   * close_timeout_ms, the queued entries are written first (reconnecting if
+   * needed) for at most that long; `callback` runs once the socket is closed.
+   * Safe to call more than once: later calls join the same close.
+   */
+  close(callback?: () => void) {
+    if (this.closeTimeoutMs <= 0) {
+      this.closeNow();
+      if (callback) {
+        process.nextTick(callback);
+      }
+      return;
+    }
+
+    if (callback) {
+      this.drainCallbacks.push(callback);
+    }
+    if (this.drainState === 'closed') {
+      process.nextTick(() => this.runDrainCallbacks());
+      return;
+    }
+    if (this.drainState === 'draining') {
+      return;
+    }
+
+    this.drainState = 'draining';
+    this.drainDeadline = setTimeout(() => {
+      this.drainDeadline = undefined;
+      this.emit('close_timeout', {undelivered: this.logQueue.length});
+      this.finishDrain();
+    }, this.closeTimeoutMs);
+    this.flush();
+    process.nextTick(() => this.checkDrained());
+  }
+
+  /** During a graceful close: finish once nothing is left to write. */
+  private checkDrained() {
+    if (this.drainState !== 'draining') {
+      return;
+    }
+    const drained = this.logQueue.length === 0 && !this.isFlushing;
+    if (drained || this.isOffline) {
+      this.finishDrain();
+    }
+  }
+
+  private finishDrain() {
+    if (this.drainState !== 'draining') {
+      return;
+    }
+    this.drainState = 'closed';
+    if (this.drainDeadline) {
+      clearTimeout(this.drainDeadline);
+      this.drainDeadline = undefined;
+    }
+    this.closeNow();
+    this.runDrainCallbacks();
+  }
+
+  private runDrainCallbacks() {
+    for (const callback of this.drainCallbacks.splice(0)) {
+      callback();
+    }
+  }
+
+  private closeNow() {
     this.isConnected = false;
     this.emit('closing');
     if (this.retryTimeout) {
@@ -276,6 +364,9 @@ export class Manager extends EventEmitter {
       }
       this.logQueue.shift();
       callback();
+      if (this.drainState === 'draining') {
+        this.checkDrained();
+      }
       process.nextTick(() => this.flush());
     });
 

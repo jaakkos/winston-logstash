@@ -49,6 +49,15 @@ class LogstashTransport extends Transport {
     this.manager = new Manager(options, this.connection);
     // Opt-in (max_queue_size): acknowledge entries when queued, not when written.
     this.acknowledgeOnEnqueue = options.max_queue_size != null;
+    // Opt-in (close_timeout_ms): ending the transport waits until the queue
+    // is written or the timeout passes, so 'finish' means delivered or timed
+    // out. Assigned only when opted in, so the default stream lifecycle is
+    // untouched.
+    if (options.close_timeout_ms != null && options.close_timeout_ms > 0) {
+      (this as any)._final = (callback: (error?: Error | null) => void) => {
+        this.manager.close(() => callback());
+      };
+    }
     this.manager.on('error', this.onError.bind(this));
     // Re-emit connection lifecycle events for monitoring (see docs).
     // Emitted on the next tick: a listener that throws or calls close()

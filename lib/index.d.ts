@@ -38,6 +38,15 @@ declare module "types" {
          * Default: 'drop_oldest'.
          */
         queue_overflow_policy?: QueueOverflowPolicy;
+        /**
+         * Opt-in graceful shutdown. When set to a positive number of milliseconds,
+         * close() (and, for Winston 3, ending the transport) first writes the
+         * entries still queued, waiting at most this long, and then closes the
+         * socket. Entries left at the deadline are reported with a 'close_timeout'
+         * event. Default: unset or 0 — close() closes the socket at once
+         * (historical behavior).
+         */
+        close_timeout_ms?: number;
     }
     export type QueueOverflowPolicy = 'drop_oldest' | 'drop_newest';
     /**
@@ -210,6 +219,11 @@ declare module "manager" {
         private readonly overflowPolicy;
         private droppedTotal;
         private droppedSinceLastEvent;
+        private readonly closeTimeoutMs;
+        private drainState;
+        private drainCallbacks;
+        private drainDeadline?;
+        private isOffline;
         private connectionCallbacks;
         constructor(options: ConnectionManagerOptions, connection: IConnection);
         private addEventListeners;
@@ -236,7 +250,18 @@ declare module "manager" {
         private waitingCount;
         /** Count a dropped entry; emit one 'dropped' event per tick. */
         private recordDropped;
-        close(): void;
+        /**
+         * Close the connection. By default the socket is closed at once. With
+         * close_timeout_ms, the queued entries are written first (reconnecting if
+         * needed) for at most that long; `callback` runs once the socket is closed.
+         * Safe to call more than once: later calls join the same close.
+         */
+        close(callback?: () => void): void;
+        /** During a graceful close: finish once nothing is left to write. */
+        private checkDrained;
+        private finishDrain;
+        private runDrainCallbacks;
+        private closeNow;
         flush(): void;
     }
 }
