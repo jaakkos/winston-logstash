@@ -54,8 +54,17 @@ class LogstashTransport extends Transport {
     // out. Assigned only when opted in, so the default stream lifecycle is
     // untouched.
     if (options.close_timeout_ms != null && options.close_timeout_ms > 0) {
+      // Start the drain as soon as the stream is asked to end: without
+      // max_queue_size, write callbacks wait for the socket, so the stream
+      // would only reach _final once Logstash accepted every entry.
+      const end = this.end;
+      this.end = ((...args: unknown[]) => {
+        this.manager.close();
+        return (end as Function).apply(this, args);
+      }) as typeof this.end;
       (this as any)._final = (callback: (error?: Error | null) => void) => {
-        this.manager.close(() => callback());
+        // A tick later, so the forwarded 'close_timeout' comes before 'finish'.
+        this.manager.close(() => process.nextTick(callback));
       };
     }
     this.manager.on('error', this.onError.bind(this));

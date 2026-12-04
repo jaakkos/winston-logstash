@@ -11,6 +11,7 @@ import type {ConnectionManagerOptions, QueueOverflowPolicy, RetryStrategy} from 
 import {isTransientConnectionError} from './retryable-error';
 
 const DEFAULT_INITIAL_DELAY_MS = 100;
+function noop() {}
 // Largest delay setTimeout accepts (2^31 - 1 ms); larger values fire at once.
 const MAX_TIMEOUT_MS = 2147483647;
 const MAX_RETRIES_OFFLINE_MESSAGE =
@@ -235,6 +236,12 @@ export class Manager extends EventEmitter {
   }
 
   log(entry: string, callback: Function) {
+    if (this.drainState === 'closed') {
+      // After a graceful close has finished nothing will be written: don't
+      // keep the entry, and don't leave its caller waiting.
+      process.nextTick(callback);
+      return;
+    }
     if (this.maxQueueSize !== undefined && this.waitingCount() >= this.maxQueueSize) {
       // A dropped entry's callback runs asynchronously, like a written one's.
       if (this.overflowPolicy === 'drop_newest') {
@@ -324,7 +331,17 @@ export class Manager extends EventEmitter {
       clearTimeout(this.drainDeadline);
       this.drainDeadline = undefined;
     }
-    this.closeNow();
+    // Don't start another write on a socket that is about to be destroyed.
+    this.closeNow(false);
+    // Entries that were not written stay queued (getStats().queueLength
+    // reports them), but their callbacks run now: nothing will write them,
+    // and a caller still waiting (winston's write callback without
+    // max_queue_size) must not hang.
+    for (const queued of this.logQueue) {
+      const callback = queued[1];
+      queued[1] = noop;
+      callback();
+    }
     this.runDrainCallbacks();
   }
 
@@ -334,14 +351,16 @@ export class Manager extends EventEmitter {
     }
   }
 
-  private closeNow() {
+  private closeNow(flushFirst = true) {
     this.isConnected = false;
     this.emit('closing');
     if (this.retryTimeout) {
       clearTimeout(this.retryTimeout);
       this.retryTimeout = undefined;
     }
-    this.flush();
+    if (flushFirst) {
+      this.flush();
+    }
     this.removeEventListeners();
     this.connection?.close();
   }

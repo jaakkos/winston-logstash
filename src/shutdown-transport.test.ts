@@ -112,16 +112,64 @@ describe('Winston 3.x: logger.end() with close_timeout_ms and max_queue_size', (
     }
 
     const started = Date.now();
-    const finished = new Promise((resolve) => transport.once('finish', resolve));
+    let timeoutsAtFinish: any[] = [];
+    const finished = new Promise<void>((resolve) => transport.once('finish', () => {
+      timeoutsAtFinish = timeouts.slice();
+      resolve();
+    }));
     logger.end();
     await finished;
     const elapsed = Date.now() - started;
 
     expect(elapsed).toBeGreaterThanOrEqual(250);
     expect(elapsed).toBeLessThan(800);
-    await waitFor(() => timeouts.length === 1);
-    expect(timeouts).toEqual([{undelivered: 5}]);
+    // 'close_timeout' arrives before 'finish', so a finish handler that exits can rely on it.
+    expect(timeoutsAtFinish).toEqual([{undelivered: 5}]);
     expect(transport.getStats().queueLength).toBe(5);
+  });
+
+  describe('without max_queue_size', () => {
+    test('logger.end() still finishes within the deadline when Logstash is down', async () => {
+      const transport = new LogstashTransport({
+        host: '127.0.0.1',
+        port: await closedPort(),
+        max_connect_retries: -1,
+        timeout_connect_retries: 50,
+        close_timeout_ms: 300,
+      });
+      const logger = winston3.createLogger({transports: [transport]});
+      const timeouts: any[] = [];
+      transport.on('close_timeout', (info: any) => timeouts.push(info));
+      logger.info('lost');
+
+      const started = Date.now();
+      const finished = new Promise((resolve) => transport.once('finish', resolve));
+      logger.end();
+      await finished;
+
+      expect(Date.now() - started).toBeLessThan(800);
+      expect(timeouts).toEqual([{undelivered: 1}]);
+      // Retrying stopped at the deadline.
+      const {retries} = transport.getStats();
+      await sleep(200);
+      expect(transport.getStats().retries).toBe(retries);
+    });
+
+    test('logger.end() delivers 10 of 10', async () => {
+      const received = await startServer();
+      const transport = new LogstashTransport({host: '127.0.0.1', port: received.port, close_timeout_ms: 5000});
+      const logger = winston3.createLogger({transports: [transport]});
+      await new Promise((resolve) => transport.once('connected', resolve));
+      const finished = new Promise((resolve) => transport.once('finish', resolve));
+      for (let i = 0; i < 10; i++) {
+        logger.info('shutdown ' + i);
+      }
+      logger.end();
+      await finished;
+
+      await waitFor(() => received.lines.length >= 10, 2000);
+      expect(messages(received)).toEqual(expected(10));
+    });
   });
 
   test('logger.close() also drains the queue', async () => {

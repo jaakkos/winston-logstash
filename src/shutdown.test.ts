@@ -263,4 +263,69 @@ describe('Manager graceful shutdown', () => {
     expect(timeouts).toEqual([{undelivered: 1}]);
     expect(done).toHaveBeenCalledTimes(1);
   });
+
+  test('at the deadline, each unwritten entry\'s callback runs once and the entries stay counted', () => {
+    const connection = createMockConnection(false);
+    const manager = new Manager({close_timeout_ms: 1000}, connection);
+    const callbacks = [jest.fn(), jest.fn()];
+    callbacks.forEach((callback, i) => manager.log('e' + i, callback));
+    const done = jest.fn();
+
+    manager.close(done);
+    jest.advanceTimersByTime(1000);
+    callbacks.forEach((callback) => expect(callback).toHaveBeenCalledTimes(1));
+    expect(manager.getStats().queueLength).toBe(2);
+
+    // Nothing calls them again later.
+    connection.ready = true;
+    manager.flush();
+    jest.runAllTicks();
+    callbacks.forEach((callback) => expect(callback).toHaveBeenCalledTimes(1));
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  test('going OFFLINE during the drain also releases the waiting callbacks', () => {
+    const connection = createMockConnection(false);
+    const manager = new Manager({close_timeout_ms: 5000, max_connect_retries: 1}, connection);
+    manager.on('error', () => {});
+    manager.start();
+    const callback = jest.fn();
+    manager.log('a', callback);
+
+    manager.close();
+    connection.emit(ConnectionEvents.Error, new Error('ECONNREFUSED'));
+    jest.runAllTicks();
+
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(manager.getStats().queueLength).toBe(1);
+  });
+
+  test('does not start a new write on the socket it is about to close at the deadline', () => {
+    const connection = createMockConnection();
+    const manager = new Manager({close_timeout_ms: 1000}, connection);
+    manager.log('a', jest.fn());
+    manager.close();
+    jest.runAllTicks();
+    connection.writes.shift()!.done(new Error('EPIPE')); // 'a' stays queued
+    jest.runAllTicks();
+    const sends = (connection.send as jest.Mock).mock.calls.length;
+
+    jest.advanceTimersByTime(1000);
+    expect(connection.send).toHaveBeenCalledTimes(sends);
+  });
+
+  test('entries logged after the close finished are acknowledged and not kept', () => {
+    const connection = createMockConnection();
+    const manager = new Manager({close_timeout_ms: 1000}, connection);
+    manager.close();
+    jest.runAllTicks();
+
+    const callback = jest.fn();
+    manager.log('late', callback);
+    expect(callback).not.toHaveBeenCalled();
+    jest.runAllTicks();
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(manager.getStats().queueLength).toBe(0);
+    expect(connection.send).not.toHaveBeenCalled();
+  });
 });

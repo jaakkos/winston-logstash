@@ -164,9 +164,11 @@ Set `close_timeout_ms` to opt in to a graceful shutdown:
 
 * `close_timeout_ms`: the longest time, in milliseconds, that closing waits for the queued entries to be written. Unset or `0` by default (close at once, historical behavior). It must be a non-negative number up to 2147483647; other values throw a `TypeError` when the transport is created.
 * While closing, the transport keeps writing the queue and, if the connection is down, keeps reconnecting with its usual retry settings. When everything is written it closes the socket. If the transport is already OFFLINE (silent mode), it closes at once.
-* At the deadline it stops: it closes the socket, stops retrying and emits `close_timeout` with `{undelivered}`, the number of entries that were not written. `getStats().queueLength` keeps that count afterwards.
-* With Winston 3, ending the transport waits the same way, so its `finish` event means everything was written, or the deadline passed.
-* Calling `close()` more than once is safe.
+* At the deadline it stops: it closes the socket, stops retrying and emits `close_timeout` with `{undelivered}`, the number of entries that were not written.
+* If the transport goes OFFLINE while closing (it runs out of retries), it stops at once without `close_timeout`; the OFFLINE `error` has already been emitted.
+* Either way, entries that were not written are not sent later, and `getStats().queueLength` keeps their count. Their winston callbacks are released, so nothing waits on them.
+* With Winston 3, ending the transport (`logger.end()`) waits the same way, so its `finish` event means everything was written, or closing gave up. `close_timeout` is emitted before `finish`.
+* Calling `close()` more than once is safe. Entries logged after the close has finished are discarded.
 
 Use it together with `max_queue_size`. Without it, winston holds back entries while the transport waits for socket writes, and a burst of more than 16 entries right before `logger.end()` can still fail with `write after end`.
 

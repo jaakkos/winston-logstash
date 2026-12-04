@@ -65,10 +65,9 @@ describe('Graceful shutdown', () => {
     transport.once('finish', () => {
       try {
         expect(Date.now() - started).toBeLessThan(500 + 500);
-        setImmediate(() => {
-          expect(timeouts).toEqual([{undelivered: 5}]);
-          done();
-        });
+        // 'close_timeout' arrives before 'finish'.
+        expect(timeouts).toEqual([{undelivered: 5}]);
+        done();
       } catch (error) {
         done(error);
       }
