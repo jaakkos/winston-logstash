@@ -141,8 +141,9 @@ Invalid values throw a `TypeError` when the transport is created. `queue_overflo
 
 Things to know:
 
+* `close_timeout_ms` (see [Graceful shutdown](#graceful-shutdown)) also turns on acknowledge-on-enqueue; without `max_queue_size` the queue is then unbounded.
 * Acknowledged no longer means delivered. Winston's `finish` event and log callbacks fire once entries are queued, not written. An entry dropped because the queue was full is lost; listen to `dropped` and read `getStats().dropped` to see how many.
-* `close()` does not wait for the queue: entries still waiting when the transport is closed or the process exits are lost. Check `getStats().queueLength` before shutting down if this matters.
+* By default `close()` does not wait for the queue: entries still waiting when the transport is closed or the process exits are lost. Set `close_timeout_ms` to write them first (see [Graceful shutdown](#graceful-shutdown)).
 * Memory is bounded by `max_queue_size` (plus one) times the size of your entries.
 * Entries are written in the order they were logged.
 
@@ -155,6 +156,55 @@ const transport = new LogstashTransport({
 });
 transport.on('dropped', ({count}) => console.warn(`Logstash queue full, dropped ${count} entries`));
 ```
+
+### Graceful shutdown
+
+By default `close()` closes the socket at once, and entries that are still queued are not sent. With Winston 3, `logger.end()` can also lose entries this way, and with more than 16 pending entries it can fail with `write after end`.
+
+Set `close_timeout_ms` to opt in to a graceful shutdown:
+
+* `close_timeout_ms`: the longest time, in milliseconds, that closing waits for the queued entries to be written. Unset or `0` by default (close at once, historical behavior). It must be a non-negative number up to 2147483647; other values throw a `TypeError` when the transport is created.
+* While closing, the transport keeps writing the queue and, if the connection is down, keeps reconnecting with its usual retry settings. When everything is written it closes the socket. If the transport is already OFFLINE (silent mode), it closes at once.
+* At the deadline it stops: it closes the socket, stops retrying and emits `close_timeout` with `{undelivered}`, the number of entries that were not written.
+* If the transport goes OFFLINE while closing (it runs out of retries), it stops at once without `close_timeout`; the OFFLINE `error` has already been emitted.
+* Either way, entries that were not written are not sent later, and `getStats().queueLength` keeps their count.
+* With Winston 3, ending the transport (`logger.end()`) waits the same way, so its `finish` event means everything was written, or closing gave up. `close_timeout` is emitted before `finish`.
+* Calling `close()` more than once is safe. Entries logged after the close has finished are discarded.
+
+Like `max_queue_size`, `close_timeout_ms` makes each entry acknowledged as soon as it is queued (see [Queue and backpressure](#queue-and-backpressure)). Otherwise winston would hold entries back in its own buffers, where closing could neither write nor count them, and a burst right before `logger.end()` could fail with `write after end`. Set `max_queue_size` too, so memory stays bounded while Logstash is unreachable.
+
+#### Winston 3.x
+
+``` js
+const transport = new LogstashTransport({
+  host: 'logstash',
+  port: 28777,
+  max_connect_retries: -1,
+  max_queue_size: 10000,
+  close_timeout_ms: 5000,
+});
+const logger = winston.createLogger({transports: [transport]});
+
+transport.on('close_timeout', ({undelivered}) => console.warn(`${undelivered} log entries were not sent`));
+
+process.on('SIGTERM', () => {
+  transport.once('finish', () => process.exit(0));
+  logger.end();
+});
+```
+
+#### Winston 2.x
+
+``` js
+const transport = new transports.Logstash({host: 'logstash', port: 28777, close_timeout_ms: 5000});
+const logger = new winston.Logger({transports: [transport]});
+
+process.on('SIGTERM', () => {
+  logger.close(); // returns at once; the socket stays open until the queue is written or 5 s pass
+});
+```
+
+`logger.close()` stays synchronous. Keep the process alive until the queue is written: Node exits on its own once the socket is closed, as long as nothing else keeps it running. Do not call `process.exit()` right after `close()`.
 
 ### Winston 2.x Specific Options
 
@@ -179,6 +229,7 @@ Events (emitted on the transport, asynchronously on the next tick):
 * `connected`: the socket to Logstash is open. Emitted on the first connection and after every reconnect.
 * `retrying`: the connection failed or was closed by Logstash, and the transport will try again.
 * `error`: unchanged. Emitted once when the transport goes OFFLINE (silent mode).
+* `close_timeout`: a graceful close (with `close_timeout_ms`) reached its deadline. The listener gets `{undelivered}`, the number of entries that were not written. See [Graceful shutdown](#graceful-shutdown).
 * `dropped`: entries were dropped because the bounded queue was full (only with `max_queue_size`, see [Queue and backpressure](#queue-and-backpressure)). The listener gets `{count, reason: 'queue_full'}`, at most once per tick.
 
 `getStats()` returns a new object on each call. Fields may be added in later versions.

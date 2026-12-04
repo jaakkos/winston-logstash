@@ -32,8 +32,10 @@ export class Logstash extends Transport {
 
     this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
     this.manager = new Manager(options, this.connection);
-    // Opt-in (max_queue_size): acknowledge entries when queued, not when written.
-    this.acknowledgeOnEnqueue = options.max_queue_size != null;
+    // Opt-in (max_queue_size or close_timeout_ms): acknowledge entries when
+    // queued, not when written, as the Winston 3 transport does.
+    this.acknowledgeOnEnqueue = options.max_queue_size != null ||
+      (options.close_timeout_ms != null && options.close_timeout_ms > 0);
     this.manager.on('error', this.onError.bind(this));
     // Re-emit connection lifecycle events for monitoring (see docs).
     // Emitted on the next tick: a listener that throws or calls close()

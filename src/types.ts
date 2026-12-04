@@ -48,6 +48,16 @@ export interface ConnectionManagerOptions {
    * Default: 'drop_oldest'.
    */
   queue_overflow_policy?: QueueOverflowPolicy;
+  /**
+   * Opt-in graceful shutdown. When set to a positive number of milliseconds,
+   * close() (and, for Winston 3, ending the transport) first writes the
+   * entries still queued, waiting at most this long, and then closes the
+   * socket. Entries left at the deadline are reported with a 'close_timeout'
+   * event. Like max_queue_size, it makes each entry acknowledged as soon as
+   * it is queued. Default: unset or 0 — close() closes the socket at once
+   * (historical behavior).
+   */
+  close_timeout_ms?: number;
 }
 
 export type QueueOverflowPolicy = 'drop_oldest' | 'drop_newest';

@@ -47,8 +47,22 @@ class LogstashTransport extends Transport {
 
     this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
     this.manager = new Manager(options, this.connection);
-    // Opt-in (max_queue_size): acknowledge entries when queued, not when written.
-    this.acknowledgeOnEnqueue = options.max_queue_size != null;
+    const closeTimeoutMs = options.close_timeout_ms ?? 0;
+    // Opt-in (max_queue_size or close_timeout_ms): acknowledge entries when
+    // queued, not when written. A graceful close needs this: otherwise
+    // winston's backpressure keeps entries in its own buffers, where the
+    // drain can neither write nor count them.
+    this.acknowledgeOnEnqueue = options.max_queue_size != null || closeTimeoutMs > 0;
+    // Opt-in (close_timeout_ms): ending the transport waits until the queue
+    // is written or closing gives up, so 'finish' means written or given up.
+    // Assigned only when opted in, so the default stream lifecycle is
+    // untouched.
+    if (closeTimeoutMs > 0) {
+      (this as any)._final = (callback: (error?: Error | null) => void) => {
+        // A tick later, so the forwarded 'close_timeout' comes before 'finish'.
+        this.manager.close(() => process.nextTick(callback));
+      };
+    }
     this.manager.on('error', this.onError.bind(this));
     // Re-emit connection lifecycle events for monitoring (see docs).
     // Emitted on the next tick: a listener that throws or calls close()

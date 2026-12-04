@@ -10,4 +10,4 @@
  * 'closing' are internal and too noisy to expose; 'closed' is not emitted by
  * the Manager in practice (its listener is removed before the socket closes).
  */
-export const FORWARDED_MANAGER_EVENTS = ['connected', 'retrying', 'dropped'] as const;
+export const FORWARDED_MANAGER_EVENTS = ['connected', 'retrying', 'dropped', 'close_timeout'] as const;
