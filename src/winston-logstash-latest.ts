@@ -7,7 +7,8 @@
 
 import Transport from 'winston-transport';
 import {Manager} from './manager';
-import type {LogstashTransportOptions} from './types';
+import {FORWARDED_MANAGER_EVENTS} from './events';
+import type {LogstashTransportOptions, LogstashTransportStats} from './types';
 import {type IConnection, PlainConnection, SecureConnection} from './connection';
 import {safeStringify} from './serialize';
 
@@ -44,6 +45,10 @@ class LogstashTransport extends Transport {
     this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
     this.manager = new Manager(options, this.connection);
     this.manager.on('error', this.onError.bind(this));
+    // Re-emit connection lifecycle events for monitoring (see docs).
+    for (const event of FORWARDED_MANAGER_EVENTS) {
+      this.manager.on(event, () => this.emit(event));
+    }
     this.manager.start();
   }
 
@@ -64,6 +69,14 @@ class LogstashTransport extends Transport {
     // Perform the writing to the remote service
     // Use safeStringify to handle circular references (e.g., Axios errors)
     this.manager.log(serializeEntry(info), callback);
+  }
+
+  /**
+   * A snapshot of the connection and queue state. Returns a new object on
+   * each call.
+   */
+  getStats(): LogstashTransportStats {
+    return {...this.manager.getStats(), silent: this.silent === true};
   }
 
   close() {

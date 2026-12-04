@@ -257,6 +257,34 @@ describe('Manager', () => {
     expect(startSpy).toHaveBeenCalled();
   });
 
+  test('getStats reports connection state, queue length and retries', () => {
+    (connection.readyToSend as jest.Mock).mockReturnValue(false);
+    manager.log('queued', jest.fn());
+    expect(manager.getStats()).toEqual({connected: false, queueLength: 1, retries: 0});
+
+    manager.start();
+    expect(manager.getStats().retries).toBe(1);
+
+    (connection.readyToSend as jest.Mock).mockReturnValue(true);
+    connection.emit(ConnectionEvents.Connected);
+    // The entry counts until its socket write completes
+    expect(manager.getStats()).toEqual({connected: true, queueLength: 1, retries: 0});
+
+    const writeCallback = (connection.send as jest.Mock).mock.calls[0][1] as Function;
+    writeCallback();
+    expect(manager.getStats().queueLength).toBe(0);
+  });
+
+  test('resets retries before emitting connected', () => {
+    let retriesSeen: number | undefined;
+    manager.on('connected', () => {
+      retriesSeen = manager.getStats().retries;
+    });
+    manager.start();
+    connection.emit(ConnectionEvents.Connected);
+    expect(retriesSeen).toBe(0);
+  });
+
   test('should close the manager', () => {
     const spyOnClose = jest.spyOn(connection, 'close');
     const spyOnEmit = jest.spyOn(manager, 'emit');

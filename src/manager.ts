@@ -81,12 +81,13 @@ export class Manager extends EventEmitter {
   }
 
   private onConnected() {
-    this.emit('connected');
     this.retries = 0;
     // Reset exponential backoff delay on successful connection
     if (this.retryStrategy.strategy === 'exponentialBackoff') {
       this.nextRetryDelayMs = this.retryStrategy.initialDelayMs ?? DEFAULT_INITIAL_DELAY_MS;
     }
+    // Emit after resetting state so 'connected' listeners see current stats.
+    this.emit('connected');
     this.flush();
   }
 
@@ -155,6 +156,17 @@ export class Manager extends EventEmitter {
       }, retryDelayMs);
     });
     this.connection.close();
+  }
+
+  /**
+   * Connection and queue state for the transports' getStats().
+   */
+  public getStats(): {connected: boolean; queueLength: number; retries: number} {
+    return {
+      connected: this.connection?.readyToSend() === true,
+      queueLength: this.logQueue.length,
+      retries: this.retries,
+    };
   }
 
   public setConnection(connection: IConnection): void {
