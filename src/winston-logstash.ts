@@ -19,6 +19,7 @@ export class Logstash extends Transport {
   private meta_defaults: object;
   private manager: Manager;
   private connection: IConnection;
+  private readonly acknowledgeOnEnqueue: boolean;
 
   constructor(options: LogstashOptions) {
     super(options);
@@ -31,6 +32,8 @@ export class Logstash extends Transport {
 
     this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
     this.manager = new Manager(options, this.connection);
+    // Opt-in (max_queue_size): acknowledge entries when queued, not when written.
+    this.acknowledgeOnEnqueue = options.max_queue_size != null;
     this.manager.on('error', this.onError.bind(this));
     // Re-emit connection lifecycle events for monitoring (see docs).
     // Emitted on the next tick: a listener that throws or calls close()
@@ -38,7 +41,7 @@ export class Logstash extends Transport {
     // events raised during construction must reach listeners attached
     // right after it.
     for (const event of FORWARDED_MANAGER_EVENTS) {
-      this.manager.on(event, () => process.nextTick(() => this.emit(event)));
+      this.manager.on(event, (...args: unknown[]) => process.nextTick(() => this.emit(event, ...args)));
     }
     this.manager.start();
   }
@@ -62,9 +65,14 @@ export class Logstash extends Transport {
       });
     }
 
-    this.manager.log(logEntry, () => {
+    if (this.acknowledgeOnEnqueue) {
+      this.manager.log(logEntry, () => {});
       callback(null, true);
-    });
+    } else {
+      this.manager.log(logEntry, () => {
+        callback(null, true);
+      });
+    }
 
     this.emit('logged');
   }

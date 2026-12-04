@@ -7,7 +7,7 @@
 
 import {type IConnection, ConnectionEvents} from './connection';
 import {EventEmitter} from 'events';
-import type {ConnectionManagerOptions, RetryStrategy} from './types';
+import type {ConnectionManagerOptions, QueueOverflowPolicy, RetryStrategy} from './types';
 import {isTransientConnectionError} from './retryable-error';
 
 const DEFAULT_INITIAL_DELAY_MS = 100;
@@ -29,6 +29,11 @@ export class Manager extends EventEmitter {
   // Tracked separately from readyToSend(), which is already true for a TLS
   // socket before its handshake has finished.
   private isConnected = false;
+  // Bounded queue (opt-in via max_queue_size); undefined means unbounded.
+  private readonly maxQueueSize?: number;
+  private readonly overflowPolicy: QueueOverflowPolicy = 'drop_oldest';
+  private droppedTotal = 0;
+  private droppedSinceLastEvent = 0;
 
   private connectionCallbacks: Map<ConnectionEvents, (e:Error) => void> = new Map<ConnectionEvents, () => void>;
 
@@ -47,6 +52,27 @@ export class Manager extends EventEmitter {
 
     // Connection retry attributes
     this.retries = 0;
+
+    // null counts as unset, like undefined (config loaders often write null)
+    if (options?.max_queue_size != null) {
+      const size = options.max_queue_size;
+      if (typeof size !== 'number' || !Number.isInteger(size) || size < 1) {
+        throw new TypeError(`[winston-logstash] max_queue_size must be a positive integer, got ${String(size)}`);
+      }
+      this.maxQueueSize = size;
+    }
+    if (options?.queue_overflow_policy != null) {
+      const policy = options.queue_overflow_policy;
+      if (policy !== 'drop_oldest' && policy !== 'drop_newest') {
+        throw new TypeError(
+          `[winston-logstash] queue_overflow_policy must be 'drop_oldest' or 'drop_newest', got ${String(policy)}`);
+      }
+      this.overflowPolicy = policy;
+      if (this.maxQueueSize === undefined) {
+        console.warn('[winston-logstash] queue_overflow_policy has no effect without max_queue_size; ' +
+          'the queue stays unbounded.');
+      }
+    }
 
     // Initialize retry strategy: explicit retryStrategy takes precedence,
     // otherwise use legacy options converted to fixedDelay (maintains backward compatibility)
@@ -167,11 +193,12 @@ export class Manager extends EventEmitter {
   /**
    * Connection and queue state for the transports' getStats().
    */
-  public getStats(): {connected: boolean; queueLength: number; retries: number} {
+  public getStats(): {connected: boolean; queueLength: number; retries: number; dropped: number} {
     return {
       connected: this.isConnected,
       queueLength: this.logQueue.length,
       retries: this.retries,
+      dropped: this.droppedTotal,
     };
   }
 
@@ -186,8 +213,37 @@ export class Manager extends EventEmitter {
   }
 
   log(entry: string, callback: Function) {
+    if (this.maxQueueSize !== undefined && this.waitingCount() >= this.maxQueueSize) {
+      // A dropped entry's callback runs asynchronously, like a written one's.
+      if (this.overflowPolicy === 'drop_newest') {
+        this.recordDropped();
+        process.nextTick(callback);
+        return;
+      }
+      // drop_oldest: never the head entry while its write is in flight
+      const [, droppedCallback] = this.logQueue.splice(this.isFlushing ? 1 : 0, 1)[0];
+      this.recordDropped();
+      process.nextTick(droppedCallback);
+    }
     this.logQueue.push([entry, callback]);
     process.nextTick(this.flush.bind(this));
+  }
+
+  /** Entries in the queue that are not currently being written. */
+  private waitingCount(): number {
+    return this.logQueue.length - (this.isFlushing ? 1 : 0);
+  }
+
+  /** Count a dropped entry; emit one 'dropped' event per tick. */
+  private recordDropped() {
+    this.droppedTotal++;
+    if (this.droppedSinceLastEvent++ === 0) {
+      process.nextTick(() => {
+        const count = this.droppedSinceLastEvent;
+        this.droppedSinceLastEvent = 0;
+        this.emit('dropped', {count, reason: 'queue_full'});
+      });
+    }
   }
 
   close() {

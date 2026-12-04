@@ -57,14 +57,14 @@ describe.each(transports)('%s transport events and stats', (_name, create) => {
     const port = await listen(server);
 
     transport = create({host: '127.0.0.1', port});
-    expect(transport.getStats()).toEqual({connected: false, queueLength: 0, retries: 1, silent: false});
+    expect(transport.getStats()).toEqual({connected: false, queueLength: 0, retries: 1, dropped: 0, silent: false});
 
     // Read the stats synchronously inside the listener, as users would.
     const statsOnConnected = await new Promise((resolve) => {
       transport.once('connected', () => resolve(transport.getStats()));
     });
 
-    expect(statsOnConnected).toEqual({connected: true, queueLength: 0, retries: 0, silent: false});
+    expect(statsOnConnected).toEqual({connected: true, queueLength: 0, retries: 0, dropped: 0, silent: false});
   });
 
   test('reports queued entries before the connection is up', () => {
@@ -88,7 +88,7 @@ describe.each(transports)('%s transport events and stats', (_name, create) => {
 
     expect(error.message).toBe('Max retries reached, transport in silent mode, OFFLINE');
     expect(retrying).toEqual([1, 2]);
-    expect(transport.getStats()).toEqual({connected: false, queueLength: 0, retries: 3, silent: true});
+    expect(transport.getStats()).toEqual({connected: false, queueLength: 0, retries: 3, dropped: 0, silent: true});
   });
 
   test('does not forward internal flushing or closing events', async () => {

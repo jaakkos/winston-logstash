@@ -23,7 +23,23 @@ declare module "types" {
          * Default: false — retry all errors (historical behavior).
          */
         retry_transient_errors_only?: boolean;
+        /**
+         * Opt-in bounded queue. When set (a positive integer), each log entry is
+         * acknowledged to winston as soon as it is queued, so an unreachable
+         * Logstash no longer applies backpressure to the logger and its other
+         * transports, and at most this many entries wait to be written; older or
+         * newer ones are dropped according to `queue_overflow_policy`.
+         * Default: unset — unbounded queue, entries acknowledged after the socket
+         * write (historical behavior).
+         */
+        max_queue_size?: number;
+        /**
+         * Which entries to drop when the queue is full (only with max_queue_size).
+         * Default: 'drop_oldest'.
+         */
+        queue_overflow_policy?: QueueOverflowPolicy;
     }
+    export type QueueOverflowPolicy = 'drop_oldest' | 'drop_newest';
     /**
      * Retry strategy configuration for connection failures.
      * Choose between exponential backoff (recommended for production) or fixed delay.
@@ -59,6 +75,8 @@ declare module "types" {
      * in later versions; existing fields keep their meaning.
      */
     export interface LogstashTransportStats {
+        /** Entries dropped because the queue was full (only with max_queue_size). */
+        dropped: number;
         /** True after 'connected' (TLS handshake done) until the connection fails or closes. */
         connected: boolean;
         /** Log entries not yet written to the socket (including one in flight). */
@@ -188,6 +206,10 @@ declare module "manager" {
         private retryTimeout?;
         private isFlushing;
         private isConnected;
+        private readonly maxQueueSize?;
+        private readonly overflowPolicy;
+        private droppedTotal;
+        private droppedSinceLastEvent;
         private connectionCallbacks;
         constructor(options: ConnectionManagerOptions, connection: IConnection);
         private addEventListeners;
@@ -205,10 +227,15 @@ declare module "manager" {
             connected: boolean;
             queueLength: number;
             retries: number;
+            dropped: number;
         };
         setConnection(connection: IConnection): void;
         start(): void;
         log(entry: string, callback: Function): void;
+        /** Entries in the queue that are not currently being written. */
+        private waitingCount;
+        /** Count a dropped entry; emit one 'dropped' event per tick. */
+        private recordDropped;
         close(): void;
         flush(): void;
     }
@@ -219,6 +246,7 @@ declare module "winston-logstash-latest" {
     class LogstashTransport extends Transport {
         private manager;
         private connection;
+        private readonly acknowledgeOnEnqueue;
         name: string;
         constructor(options: LogstashTransportOptions);
         onError(error: Error): void;
@@ -242,6 +270,7 @@ declare module "winston-logstash" {
         private meta_defaults;
         private manager;
         private connection;
+        private readonly acknowledgeOnEnqueue;
         constructor(options: LogstashOptions);
         log(level: any, msg: string, meta: Object, callback: Function): any;
         onError(error: Error): void;

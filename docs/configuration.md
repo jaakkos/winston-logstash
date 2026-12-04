@@ -128,6 +128,34 @@ If your Logstash server uses a self-signed certificate, you have two options:
    }
    ```
 
+### Queue and backpressure
+
+By default the queue is unbounded and a log call is acknowledged to winston only after its entry is written to the socket. While Logstash is unreachable, the entries wait in memory, and with Winston 3 the logger stops passing logs to its other transports (console, file) once 16 entries are pending.
+
+Set `max_queue_size` to opt in to a bounded queue:
+
+* `max_queue_size`: a positive integer. Each entry is acknowledged as soon as it is queued, so winston and its other transports keep flowing while Logstash is down, and at most this many entries wait to be written (plus the one whose write is in flight, so `getStats().queueLength` can be `max_queue_size + 1`). Unset or `null` by default (unbounded, historical behavior).
+* `queue_overflow_policy`: which entries to drop when the queue is full. `'drop_oldest'` (default) removes the oldest waiting entry to make room; `'drop_newest'` discards the new entry. The entry whose write is in flight is never dropped.
+
+Invalid values throw a `TypeError` when the transport is created. `queue_overflow_policy` without `max_queue_size` has no effect and logs a warning.
+
+Things to know:
+
+* Acknowledged no longer means delivered. Winston's `finish` event and log callbacks fire once entries are queued, not written. An entry dropped because the queue was full is lost; listen to `dropped` and read `getStats().dropped` to see how many.
+* `close()` does not wait for the queue: entries still waiting when the transport is closed or the process exits are lost. Check `getStats().queueLength` before shutting down if this matters.
+* Memory is bounded by `max_queue_size` (plus one) times the size of your entries.
+* Entries are written in the order they were logged.
+
+``` js
+const transport = new LogstashTransport({
+  host: 'logstash',
+  port: 28777,
+  max_connect_retries: -1,
+  max_queue_size: 10000,
+});
+transport.on('dropped', ({count}) => console.warn(`Logstash queue full, dropped ${count} entries`));
+```
+
 ### Winston 2.x Specific Options
 
 These options are only applicable when using Winston 2.x:
@@ -151,12 +179,14 @@ Events (emitted on the transport, asynchronously on the next tick):
 * `connected`: the socket to Logstash is open. Emitted on the first connection and after every reconnect.
 * `retrying`: the connection failed or was closed by Logstash, and the transport will try again.
 * `error`: unchanged. Emitted once when the transport goes OFFLINE (silent mode).
+* `dropped`: entries were dropped because the bounded queue was full (only with `max_queue_size`, see [Queue and backpressure](#queue-and-backpressure)). The listener gets `{count, reason: 'queue_full'}`, at most once per tick.
 
 `getStats()` returns a new object on each call. Fields may be added in later versions.
 
 * `connected`: `true` from the `connected` event (after the TLS handshake, when SSL is enabled) until the connection fails or is closed.
 * `queueLength`: log entries not yet written to the socket, including one whose write is in flight.
 * `retries`: connection attempts since the last successful connection. It is `0` on the first `retrying` after an established connection drops, and counts up from there.
+* `dropped`: entries dropped because the bounded queue was full. Always `0` without `max_queue_size`.
 * `silent`: `true` while the transport drops logs: after it went OFFLINE, or when it was created with `silent: true`.
 
 #### Winston 3.x
