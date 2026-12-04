@@ -141,6 +141,7 @@ Invalid values throw a `TypeError` when the transport is created. `queue_overflo
 
 Things to know:
 
+* `close_timeout_ms` (see [Graceful shutdown](#graceful-shutdown)) also turns on acknowledge-on-enqueue; without `max_queue_size` the queue is then unbounded.
 * Acknowledged no longer means delivered. Winston's `finish` event and log callbacks fire once entries are queued, not written. An entry dropped because the queue was full is lost; listen to `dropped` and read `getStats().dropped` to see how many.
 * By default `close()` does not wait for the queue: entries still waiting when the transport is closed or the process exits are lost. Set `close_timeout_ms` to write them first (see [Graceful shutdown](#graceful-shutdown)).
 * Memory is bounded by `max_queue_size` (plus one) times the size of your entries.
@@ -166,11 +167,11 @@ Set `close_timeout_ms` to opt in to a graceful shutdown:
 * While closing, the transport keeps writing the queue and, if the connection is down, keeps reconnecting with its usual retry settings. When everything is written it closes the socket. If the transport is already OFFLINE (silent mode), it closes at once.
 * At the deadline it stops: it closes the socket, stops retrying and emits `close_timeout` with `{undelivered}`, the number of entries that were not written.
 * If the transport goes OFFLINE while closing (it runs out of retries), it stops at once without `close_timeout`; the OFFLINE `error` has already been emitted.
-* Either way, entries that were not written are not sent later, and `getStats().queueLength` keeps their count. Their winston callbacks are released, so nothing waits on them.
+* Either way, entries that were not written are not sent later, and `getStats().queueLength` keeps their count.
 * With Winston 3, ending the transport (`logger.end()`) waits the same way, so its `finish` event means everything was written, or closing gave up. `close_timeout` is emitted before `finish`.
 * Calling `close()` more than once is safe. Entries logged after the close has finished are discarded.
 
-Use it together with `max_queue_size`. Without it, winston holds back entries while the transport waits for socket writes, and a burst of more than 16 entries right before `logger.end()` can still fail with `write after end`.
+Like `max_queue_size`, `close_timeout_ms` makes each entry acknowledged as soon as it is queued (see [Queue and backpressure](#queue-and-backpressure)). Otherwise winston would hold entries back in its own buffers, where closing could neither write nor count them, and a burst right before `logger.end()` could fail with `write after end`. Set `max_queue_size` too, so memory stays bounded while Logstash is unreachable.
 
 #### Winston 3.x
 

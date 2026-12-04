@@ -47,21 +47,17 @@ class LogstashTransport extends Transport {
 
     this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
     this.manager = new Manager(options, this.connection);
-    // Opt-in (max_queue_size): acknowledge entries when queued, not when written.
-    this.acknowledgeOnEnqueue = options.max_queue_size != null;
+    const closeTimeoutMs = options.close_timeout_ms ?? 0;
+    // Opt-in (max_queue_size or close_timeout_ms): acknowledge entries when
+    // queued, not when written. A graceful close needs this: otherwise
+    // winston's backpressure keeps entries in its own buffers, where the
+    // drain can neither write nor count them.
+    this.acknowledgeOnEnqueue = options.max_queue_size != null || closeTimeoutMs > 0;
     // Opt-in (close_timeout_ms): ending the transport waits until the queue
-    // is written or the timeout passes, so 'finish' means delivered or timed
-    // out. Assigned only when opted in, so the default stream lifecycle is
+    // is written or closing gives up, so 'finish' means written or given up.
+    // Assigned only when opted in, so the default stream lifecycle is
     // untouched.
-    if (options.close_timeout_ms != null && options.close_timeout_ms > 0) {
-      // Start the drain as soon as the stream is asked to end: without
-      // max_queue_size, write callbacks wait for the socket, so the stream
-      // would only reach _final once Logstash accepted every entry.
-      const end = this.end;
-      this.end = ((...args: unknown[]) => {
-        this.manager.close();
-        return (end as Function).apply(this, args);
-      }) as typeof this.end;
+    if (closeTimeoutMs > 0) {
       (this as any)._final = (callback: (error?: Error | null) => void) => {
         // A tick later, so the forwarded 'close_timeout' comes before 'finish'.
         this.manager.close(() => process.nextTick(callback));
