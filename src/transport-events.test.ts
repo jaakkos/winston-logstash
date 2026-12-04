@@ -117,6 +117,54 @@ describe.each(transports)('%s transport events and stats', (_name, create) => {
     expect(transport.getStats().silent).toBe(false);
   });
 
+  test('close() from a retrying listener stops reconnecting', async () => {
+    let connections = 0;
+    server = net.createServer((socket) => {
+      connections++;
+      socket.on('error', () => {});
+      socket.destroy();
+    });
+    const port = await listen(server);
+    transport = create({host: '127.0.0.1', port, max_connect_retries: -1, timeout_connect_retries: 5});
+    transport.once('retrying', () => transport.close());
+
+    await once(transport, 'retrying');
+    const afterClose = connections;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(connections).toBe(afterClose);
+  });
+
+  test('emits forwarded events after the Manager finished its state change', async () => {
+    const port = await closedPort();
+    transport = create({host: '127.0.0.1', port, max_connect_retries: 3, timeout_connect_retries: 5});
+
+    const retryScheduled = await new Promise((resolve) => {
+      transport.once('retrying', () => resolve(transport['manager']['retryTimeout'] !== undefined));
+    });
+
+    expect(retryScheduled).toBe(true);
+  });
+
+  test('does not lose a retrying event raised during construction', async () => {
+    // An out-of-range port makes socket.connect throw synchronously inside
+    // the constructor, which triggers the first retry immediately.
+    transport = create({host: '127.0.0.1', port: 70000, max_connect_retries: 3, timeout_connect_retries: 5});
+    let retrying = 0;
+    transport.on('retrying', () => retrying++);
+
+    await once(transport, 'error');
+
+    expect(retrying).toBe(2);
+  });
+
+  test('reports silent when created with silent: true', () => {
+    transport = create({host: '192.0.2.1', port: 9, max_connect_retries: 0, silent: true});
+    transport.on('error', () => {});
+
+    expect(transport.getStats().silent).toBe(true);
+  });
+
   test('subscribes to the manager once, even across retries', async () => {
     const port = await closedPort();
     transport = create({host: '127.0.0.1', port, max_connect_retries: 3, timeout_connect_retries: 5});

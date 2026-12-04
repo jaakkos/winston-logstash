@@ -59,13 +59,16 @@ declare module "types" {
      * in later versions; existing fields keep their meaning.
      */
     export interface LogstashTransportStats {
-        /** True while the socket to Logstash is open and writable. */
+        /** True after 'connected' (TLS handshake done) until the connection fails or closes. */
         connected: boolean;
         /** Log entries not yet written to the socket (including one in flight). */
         queueLength: number;
         /** Connection attempts since the last successful connection. */
         retries: number;
-        /** True after the transport went OFFLINE (silent mode). */
+        /**
+         * True while the transport drops logs: after it went OFFLINE, or when it
+         * was created with `silent: true`.
+         */
         silent: boolean;
     }
     export interface SecureConnectionOptions extends ConnectionOptions {
@@ -184,6 +187,7 @@ declare module "manager" {
         private nextRetryDelayMs;
         private retryTimeout?;
         private isFlushing;
+        private isConnected;
         private connectionCallbacks;
         constructor(options: ConnectionManagerOptions, connection: IConnection);
         private addEventListeners;

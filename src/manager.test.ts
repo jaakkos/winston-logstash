@@ -263,9 +263,9 @@ describe('Manager', () => {
     expect(manager.getStats()).toEqual({connected: false, queueLength: 1, retries: 0});
 
     manager.start();
+    (connection.readyToSend as jest.Mock).mockReturnValue(true);
     expect(manager.getStats().retries).toBe(1);
 
-    (connection.readyToSend as jest.Mock).mockReturnValue(true);
     connection.emit(ConnectionEvents.Connected);
     // The entry counts until its socket write completes
     expect(manager.getStats()).toEqual({connected: true, queueLength: 1, retries: 0});
@@ -273,6 +273,18 @@ describe('Manager', () => {
     const writeCallback = (connection.send as jest.Mock).mock.calls[0][1] as Function;
     writeCallback();
     expect(manager.getStats().queueLength).toBe(0);
+  });
+
+  test('getStats is not connected until the Connected event (e.g. TLS handshake)', () => {
+    (connection.readyToSend as jest.Mock).mockReturnValue(true);
+    manager.start();
+    expect(manager.getStats().connected).toBe(false);
+
+    connection.emit(ConnectionEvents.Connected);
+    expect(manager.getStats().connected).toBe(true);
+
+    connection.emit(ConnectionEvents.Error, new Error('ECONNRESET'));
+    expect(manager.getStats().connected).toBe(false);
   });
 
   test('resets retries before emitting connected', () => {

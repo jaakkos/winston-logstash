@@ -25,6 +25,10 @@ export class Manager extends EventEmitter {
   private nextRetryDelayMs: number = DEFAULT_INITIAL_DELAY_MS;
   private retryTimeout?: ReturnType<typeof setTimeout> = undefined;
   private isFlushing = false;
+  // True between 'connected' and the next connection error, retry or close.
+  // Tracked separately from readyToSend(), which is already true for a TLS
+  // socket before its handshake has finished.
+  private isConnected = false;
 
   private connectionCallbacks: Map<ConnectionEvents, (e:Error) => void> = new Map<ConnectionEvents, () => void>;
 
@@ -81,6 +85,7 @@ export class Manager extends EventEmitter {
   }
 
   private onConnected() {
+    this.isConnected = true;
     this.retries = 0;
     // Reset exponential backoff delay on successful connection
     if (this.retryStrategy.strategy === 'exponentialBackoff') {
@@ -114,6 +119,7 @@ export class Manager extends EventEmitter {
   }
 
   private onConnectionError(error: Error) {
+    this.isConnected = false;
     if (this.shouldTryToReconnect(error)) {
       this.retry();
     } else {
@@ -163,7 +169,7 @@ export class Manager extends EventEmitter {
    */
   public getStats(): {connected: boolean; queueLength: number; retries: number} {
     return {
-      connected: this.connection?.readyToSend() === true,
+      connected: this.isConnected,
       queueLength: this.logQueue.length,
       retries: this.retries,
     };
@@ -185,6 +191,7 @@ export class Manager extends EventEmitter {
   }
 
   close() {
+    this.isConnected = false;
     this.emit('closing');
     if (this.retryTimeout) {
       clearTimeout(this.retryTimeout);

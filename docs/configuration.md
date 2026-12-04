@@ -146,7 +146,7 @@ These options are only applicable when using Winston 2.x:
 
 Both transports emit connection lifecycle events and expose a `getStats()` snapshot, so you can monitor the connection to Logstash.
 
-Events (emitted on the transport):
+Events (emitted on the transport, asynchronously on the next tick):
 
 * `connected`: the socket to Logstash is open. Emitted on the first connection and after every reconnect.
 * `retrying`: the connection failed or was closed by Logstash, and the transport will try again.
@@ -154,10 +154,10 @@ Events (emitted on the transport):
 
 `getStats()` returns a new object on each call. Fields may be added in later versions.
 
-* `connected`: `true` while the socket is open and writable.
+* `connected`: `true` from the `connected` event (after the TLS handshake, when SSL is enabled) until the connection fails or is closed.
 * `queueLength`: log entries not yet written to the socket, including one whose write is in flight.
-* `retries`: connection attempts since the last successful connection.
-* `silent`: `true` after the transport went OFFLINE.
+* `retries`: connection attempts since the last successful connection. It is `0` on the first `retrying` after an established connection drops, and counts up from there.
+* `silent`: `true` while the transport drops logs: after it went OFFLINE, or when it was created with `silent: true`.
 
 #### Winston 3.x
 
@@ -166,8 +166,8 @@ const transport = new LogstashTransport({host: 'logstash', port: 28777, max_conn
 const logger = winston.createLogger({transports: [transport]});
 
 transport.on('retrying', () => {
-  const {queueLength, retries} = transport.getStats();
-  console.warn(`Logstash unreachable (attempt ${retries}), ${queueLength} entries waiting`);
+  const {queueLength} = transport.getStats();
+  console.warn(`Logstash unreachable, retrying; ${queueLength} entries waiting`);
 });
 transport.on('connected', () => console.info('Logstash connected'));
 ```

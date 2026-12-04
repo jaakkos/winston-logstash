@@ -33,8 +33,12 @@ export class Logstash extends Transport {
     this.manager = new Manager(options, this.connection);
     this.manager.on('error', this.onError.bind(this));
     // Re-emit connection lifecycle events for monitoring (see docs).
+    // Emitted on the next tick: a listener that throws or calls close()
+    // must not run in the middle of the Manager's own state changes, and
+    // events raised during construction must reach listeners attached
+    // right after it.
     for (const event of FORWARDED_MANAGER_EVENTS) {
-      this.manager.on(event, () => this.emit(event));
+      this.manager.on(event, () => process.nextTick(() => this.emit(event)));
     }
     this.manager.start();
   }
