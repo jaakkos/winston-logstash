@@ -18,22 +18,26 @@ const prelude = `
 `;
 
 function run(script: string, onReady?: (child: ReturnType<typeof spawn>) => void) {
-  return new Promise<{code: number | null; output: string}>((resolve) => {
+  return new Promise<{code: number | null; output: string; stderr: string}>((resolve) => {
     const child = spawn(process.execPath, ['-e', prelude + script], {cwd: root});
+    // Only stdout is checked: tools may print warnings (e.g. Browserslist's
+    // "data is old") to stderr.
     let output = '';
+    let stderr = '';
     let ready = false;
     child.stdout.on('data', (data) => {
       output += data;
-      if (!ready && output.includes('ready')) {
+      if (!ready && output.split('\n').includes('ready')) {
         ready = true;
         onReady?.(child);
       }
     });
-    child.stderr.on('data', (data) => output += data);
+    child.stderr.on('data', (data) => stderr += data);
     const killer = setTimeout(() => child.kill('SIGKILL'), 20000);
-    child.on('exit', (code) => {
+    // 'close' comes after stdout and stderr have ended; 'exit' may not.
+    child.on('close', (code) => {
       clearTimeout(killer);
-      resolve({code, output});
+      resolve({code, output, stderr});
     });
   });
 }
@@ -75,7 +79,7 @@ describe('Shutdown recipes', () => {
 
   test('SIGTERM: delivers every queued entry before the process exits', async () => {
     const total = 2000;
-    const {code, output} = await run(`
+    const {code, output, stderr} = await run(`
       const transport = new LogstashTransport({
         host: '127.0.0.1',
         port: ${port},
@@ -83,6 +87,7 @@ describe('Shutdown recipes', () => {
         close_timeout_ms: 5000,
       });
       const logger = winston.createLogger({transports: [transport]});
+      logger.on('error', (error) => console.error('logging error:', error.message));
 
       process.once('SIGTERM', () => {
         logger.info('shutting down');
@@ -97,7 +102,8 @@ describe('Shutdown recipes', () => {
       console.log('ready');
     `, (child) => child.kill('SIGTERM'));
 
-    expect(output).toContain('ready');
+    expect(output.split('\n')).toContain('ready');
+    expect(stderr).not.toContain('logging error');
     expect(code).toBe(0);
     const messages = await received();
     expect(messages).toHaveLength(total + 1);
@@ -106,10 +112,11 @@ describe('Shutdown recipes', () => {
   }, 30000);
 
   test('serverless: each invocation delivers its entries, also in a reused process', async () => {
-    const {code, output} = await run(`
+    const {code, output, stderr} = await run(`
       const handler = async (event) => {
         const transport = new LogstashTransport({host: '127.0.0.1', port: ${port}, max_queue_size: 1000, close_timeout_ms: 2000});
         const logger = winston.createLogger({transports: [transport]});
+        logger.on('error', (error) => console.error('logging error:', error.message));
         try {
           for (let i = 0; i < 100; i++) {
             logger.info('invocation ' + event.id + ' entry ' + i);
@@ -131,6 +138,7 @@ describe('Shutdown recipes', () => {
     `);
 
     expect(output.trim()).toBe('done');
+    expect(stderr).not.toContain('logging error');
     expect(code).toBe(0);
     const messages = await received();
     expect(messages).toHaveLength(300);

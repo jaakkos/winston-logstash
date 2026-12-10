@@ -92,6 +92,9 @@ const transport = new LogstashTransport({
   close_timeout_ms: 5000,
 });
 const logger = winston.createLogger({transports: [transport]});
+// Without a listener, the transport's 'error' (e.g. OFFLINE when Logstash
+// stays unreachable) is thrown and crashes the process.
+logger.on('error', (error) => console.error('logging error:', error.message));
 
 process.once('SIGTERM', () => {
   logger.info('shutting down');
@@ -110,6 +113,7 @@ In a serverless function the runtime can freeze the process as soon as the handl
 exports.handler = async (event) => {
   const transport = new LogstashTransport({host: 'logstash', port: 28777, max_queue_size: 1000, close_timeout_ms: 2000});
   const logger = winston.createLogger({transports: [transport]});
+  logger.on('error', (error) => console.error('logging error:', error.message));
   try {
     logger.info('handling event', {id: event.id});
     // ... the function's work ...
@@ -122,6 +126,6 @@ exports.handler = async (event) => {
 };
 ```
 
-With Winston 2.x, call `logger.close()` on SIGTERM, as in [Graceful shutdown](configuration.md#graceful-shutdown): it returns at once and the socket stays open until the queue is written or `close_timeout_ms` passes. Node exits on its own after that; don't call `process.exit()` right after `close()`.
+With Winston 2.x, call `logger.close()` on SIGTERM, as in [Graceful shutdown](configuration.md#graceful-shutdown): it returns at once and the socket stays open until the queue is written or `close_timeout_ms` passes. Don't call `process.exit()` right after `close()`. Node exits on its own once the socket is closed, as long as nothing else keeps it running: in a server, also close the server and other handles in the SIGTERM handler, or the process waits until the container is killed.
 
 Tests: `src/recipes.test.ts` (SIGTERM and the serverless handler, Winston 3.x) and `src/shutdown-transport.test.ts` (Winston 2.x `close()`).
