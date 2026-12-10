@@ -273,6 +273,8 @@ transport.on('dropped', ({count}) => console.warn(`Logstash queue full, dropped 
 
 By default `close()` closes the socket at once, and entries that are still queued are not sent. With Winston 3, `logger.end()` can also lose entries this way, and with more than 16 pending entries it can fail with `write after end`.
 
+For a SIGTERM handler in containers and serverless functions, see the [shutdown recipe](recipes.md#shut-down-cleanly-in-containers-and-serverless).
+
 Set `close_timeout_ms` to opt in to a graceful shutdown:
 
 * `close_timeout_ms`: the longest time, in milliseconds, that closing waits for the queued entries to be written. Unset or `0` by default (close at once, historical behavior). It must be a non-negative number up to 2147483647; other values throw a `TypeError` when the transport is created.
