@@ -74,19 +74,19 @@ import LogstashTransport = require("winston-logstash/winston3");
 ``` ruby
 # See example from test-bench/logstash/logstash/pipeline/default.conf
 input {
-  # Sample input over TCP
-  tcp { port => 28777 type=>"sample" }
+  # Each line the transport sends is one JSON event
+  tcp { port => 28777 codec => json_lines }
 }
 output {
-  stdout { debug => true }
-}
-
-filter {
-  json {
-    source => "message"
-  }
+  stdout { codec => rubydebug }
 }
 ```
+
+An older setup with a `json { source => "message" }` filter still works; see [docs/recipes](docs/recipes.md#logstash-pipeline-use-the-json_lines-codec) for why `json_lines` is recommended.
+
+### Recipes
+
+[docs/recipes](docs/recipes.md) shows how to add app or service fields with Winston 3 (`defaultMeta`), send Elastic Common Schema (ECS) events, and shut down cleanly in containers and serverless functions.
 
 ## FAQ
 
