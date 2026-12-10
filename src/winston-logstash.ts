@@ -20,6 +20,9 @@ export class Logstash extends Transport {
   private manager: Manager;
   private connection: IConnection;
   private readonly acknowledgeOnEnqueue: boolean;
+  // True while silent mode is on because the transport went OFFLINE (a
+  // user's own silent: true is never cleared).
+  private silencedByOffline = false;
 
   constructor(options: LogstashOptions) {
     super(options);
@@ -32,18 +35,31 @@ export class Logstash extends Transport {
 
     this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
     this.manager = new Manager(options, this.connection);
-    // Opt-in (max_queue_size or close_timeout_ms): acknowledge entries when
-    // queued, not when written, as the Winston 3 transport does.
+    // Opt-in (max_queue_size, close_timeout_ms or recovery_interval_ms):
+    // acknowledge entries when queued, not when written, as the Winston 3
+    // transport does.
     this.acknowledgeOnEnqueue = options.max_queue_size != null ||
-      (options.close_timeout_ms != null && options.close_timeout_ms > 0);
+      (options.close_timeout_ms != null && options.close_timeout_ms > 0) ||
+      (options.recovery_interval_ms != null && options.recovery_interval_ms > 0);
     this.manager.on('error', this.onError.bind(this));
+    // With recovery_interval_ms: a recovered connection failed at once and
+    // the transport is OFFLINE again (the OFFLINE error is not repeated).
+    this.manager.on('offline', this.onOfflineAgain.bind(this));
     // Re-emit connection lifecycle events for monitoring (see docs).
     // Emitted on the next tick: a listener that throws or calls close()
     // must not run in the middle of the Manager's own state changes, and
     // events raised during construction must reach listeners attached
     // right after it.
     for (const event of FORWARDED_MANAGER_EVENTS) {
-      this.manager.on(event, (...args: unknown[]) => process.nextTick(() => this.emit(event, ...args)));
+      this.manager.on(event, (...args: unknown[]) => {
+        if (event === 'connected') {
+          // With recovery_interval_ms the Manager can reconnect after
+          // OFFLINE: leave the silent mode that onError() set, before
+          // 'connected' listeners run.
+          this.onConnected();
+        }
+        process.nextTick(() => this.emit(event, ...args));
+      });
     }
     this.manager.start();
   }
@@ -80,8 +96,26 @@ export class Logstash extends Transport {
   }
 
   onError(error: Error) {
+    if (!this.silent) {
+      // Remember that the transport, not the user, turned silent mode on.
+      this.silencedByOffline = true;
+    }
     this.silent = true;
     this.emit('error', error);
+  }
+
+  private onOfflineAgain() {
+    if (!this.silent) {
+      this.silencedByOffline = true;
+      this.silent = true;
+    }
+  }
+
+  private onConnected() {
+    if (this.silencedByOffline) {
+      this.silencedByOffline = false;
+      this.silent = false;
+    }
   }
 
   /**

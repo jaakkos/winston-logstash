@@ -42,8 +42,20 @@ export class Manager extends EventEmitter {
   private drainState: 'open' | 'draining' | 'closed' = 'open';
   private drainCallbacks: Array<() => void> = [];
   private drainDeadline?: ReturnType<typeof setTimeout>;
-  // Set when the transport went OFFLINE: nothing will be written any more.
+  // Set when the transport went OFFLINE: nothing will be written any more,
+  // unless recovery_interval_ms is set and a probe reconnects.
   private isOffline = false;
+  // Recovery after OFFLINE (opt-in via recovery_interval_ms); 0 means never.
+  private readonly recoveryIntervalMs: number = 0;
+  private probeTimeout?: ReturnType<typeof setTimeout>;
+  // A probe connected, but the connection has not yet stayed up for one
+  // recovery interval. If it fails in that time (e.g. a TCP proxy that
+  // accepts connections while Logstash itself is down), the outage goes on:
+  // back to probing, without a new retry cycle or OFFLINE error.
+  private isRecovering = false;
+  private recoveryConfirmTimeout?: ReturnType<typeof setTimeout>;
+  // Set by close(): no probe may start a connection after it.
+  private isClosed = false;
 
   private connectionCallbacks: Map<ConnectionEvents, (e:Error) => void> = new Map<ConnectionEvents, () => void>;
 
@@ -57,7 +69,7 @@ export class Manager extends EventEmitter {
     this.connectionCallbacks.set(ConnectionEvents.Closed, this.onConnectionClosed.bind(this));
     this.connectionCallbacks.set(ConnectionEvents.ClosedByServer, this.onConnectionError.bind(this));
     this.connectionCallbacks.set(ConnectionEvents.Error, this.onConnectionError.bind(this));
-    this.connectionCallbacks.set(ConnectionEvents.Timeout, this.onConnectionError.bind(this));
+    this.connectionCallbacks.set(ConnectionEvents.Timeout, this.onConnectionTimeout.bind(this));
     this.connectionCallbacks.set(ConnectionEvents.Drain, this.flush.bind(this));
 
     // Connection retry attributes
@@ -92,6 +104,16 @@ export class Manager extends EventEmitter {
           `got ${String(timeout)}`);
       }
       this.closeTimeoutMs = timeout;
+    }
+
+    if (options?.recovery_interval_ms != null) {
+      const interval = options.recovery_interval_ms;
+      if (typeof interval !== 'number' || !Number.isFinite(interval) || interval < 0 || interval > MAX_TIMEOUT_MS) {
+        throw new TypeError(
+          `[winston-logstash] recovery_interval_ms must be a non-negative number of milliseconds up to ` +
+          `${MAX_TIMEOUT_MS}, got ${String(interval)}`);
+      }
+      this.recoveryIntervalMs = interval;
     }
 
     // Initialize retry strategy: explicit retryStrategy takes precedence,
@@ -132,6 +154,16 @@ export class Manager extends EventEmitter {
 
   private onConnected() {
     this.isConnected = true;
+    if (this.isOffline) {
+      // A recovery probe connected: the transport is back online.
+      this.isOffline = false;
+      this.isRecovering = true;
+      this.recoveryConfirmTimeout = setTimeout(() => {
+        this.recoveryConfirmTimeout = undefined;
+        this.isRecovering = false;
+      }, this.recoveryIntervalMs);
+      this.recoveryConfirmTimeout.unref?.();
+    }
     this.retries = 0;
     // Reset exponential backoff delay on successful connection
     if (this.retryStrategy.strategy === 'exponentialBackoff') {
@@ -164,8 +196,32 @@ export class Manager extends EventEmitter {
     return false;
   }
 
+  private onConnectionTimeout(error: Error) {
+    // An idle timeout (socket_timeout_ms) means the connection was up and
+    // working: it confirms a recovery rather than undoing it.
+    this.clearRecoveryConfirm();
+    this.onConnectionError(error);
+  }
+
   private onConnectionError(error: Error) {
     this.isConnected = false;
+    if (this.isRecovering) {
+      // The recovered connection failed right away: the outage goes on.
+      this.clearRecoveryConfirm();
+      this.isOffline = true;
+      // A graceful close in progress has nothing left to wait for.
+      process.nextTick(() => this.checkDrained());
+      // Internal (not forwarded): the transports go back to silent mode.
+      this.emit('offline');
+    }
+    if (this.isOffline) {
+      // A recovery probe failed: try again later, silently. The OFFLINE
+      // error was already emitted once for this outage.
+      this.removeEventListeners();
+      this.connection?.close();
+      this.scheduleProbe();
+      return;
+    }
     if (this.shouldTryToReconnect(error)) {
       this.retry();
     } else {
@@ -177,6 +233,9 @@ export class Manager extends EventEmitter {
       const offlineError = this.isRetryableError(error) ?
         new Error(MAX_RETRIES_OFFLINE_MESSAGE) :
         Object.assign(new Error(NON_RETRYABLE_OFFLINE_MESSAGE), {cause: error});
+      // Scheduled before the error is emitted, so that close() from an
+      // 'error' listener also cancels the probe.
+      this.scheduleProbe();
       this.emit('error', offlineError);
     }
   }
@@ -211,6 +270,37 @@ export class Manager extends EventEmitter {
       }, retryDelayMs);
     });
     this.connection.close();
+  }
+
+  /**
+   * With recovery_interval_ms: one connection attempt after the interval.
+   * A failed attempt schedules the next one (onConnectionError), so there is
+   * never more than one probe socket at a time. The timer is unref'd: nothing
+   * waits on it, so it must not keep an otherwise finished process alive.
+   */
+  private scheduleProbe() {
+    if (this.recoveryIntervalMs <= 0 || this.isClosed || this.drainState !== 'open') {
+      return;
+    }
+    if (this.probeTimeout) {
+      clearTimeout(this.probeTimeout);
+    }
+    this.probeTimeout = setTimeout(() => {
+      this.probeTimeout = undefined;
+      if (this.isClosed || !this.isOffline) {
+        return;
+      }
+      this.start();
+    }, this.recoveryIntervalMs);
+    this.probeTimeout.unref?.();
+  }
+
+  private clearRecoveryConfirm() {
+    this.isRecovering = false;
+    if (this.recoveryConfirmTimeout) {
+      clearTimeout(this.recoveryConfirmTimeout);
+      this.recoveryConfirmTimeout = undefined;
+    }
   }
 
   /**
@@ -353,11 +443,17 @@ export class Manager extends EventEmitter {
 
   private closeNow(flushFirst = true) {
     this.isConnected = false;
+    this.isClosed = true;
     this.emit('closing');
     if (this.retryTimeout) {
       clearTimeout(this.retryTimeout);
       this.retryTimeout = undefined;
     }
+    if (this.probeTimeout) {
+      clearTimeout(this.probeTimeout);
+      this.probeTimeout = undefined;
+    }
+    this.clearRecoveryConfirm();
     if (flushFirst) {
       this.flush();
     }
