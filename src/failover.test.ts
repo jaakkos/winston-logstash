@@ -57,7 +57,6 @@ async function waitFor(condition: () => boolean, timeoutMs = 3000) {
 
 describe('hosts option', () => {
   test.each([
-    [[], /hosts must be a non-empty array/],
     ['a:1', /hosts must be a non-empty array/],
     [{host: 'a'}, /hosts must be a non-empty array/],
     [[null], /hosts\[0\]\.host must be a non-empty string/],
@@ -67,7 +66,7 @@ describe('hosts option', () => {
     [[{host: 'a', port: -1}], /hosts\[0\]\.port must be an integer from 1 to 65535, got -1$/],
     [[{host: 'a', port: 0}], /hosts\[0\]\.port must be an integer from 1 to 65535, got 0$/],
     [[{host: 'a', port: 65536}], /hosts\[0\]\.port must be an integer/],
-    [[{host: 'a', port: '5000'}], /hosts\[0\]\.port must be an integer/],
+    [[{host: 'a', port: '50x'}], /hosts\[0\]\.port must be an integer from 1 to 65535, got "50x"$/],
     [[{host: 'a', port: 1.5}], /hosts\[0\]\.port must be an integer/],
   ])('rejects hosts %p', (hosts, message) => {
     expect(() => new PlainConnection({hosts: hosts as any})).toThrow(message);
@@ -76,11 +75,30 @@ describe('hosts option', () => {
   });
 
   test('blames the top-level port when an entry inherits an invalid one', () => {
-    expect(() => new PlainConnection({port: '5000' as any, hosts: [{host: 'a'}]}))
-      .toThrow('hosts[0].port must be an integer from 1 to 65535, got 5000 (from the top-level port option)');
+    expect(() => new PlainConnection({port: 'logstash' as any, hosts: [{host: 'a'}]}))
+      .toThrow('hosts[0].port must be an integer from 1 to 65535, got "logstash" (from the top-level port option)');
   });
 
-  test.each([undefined, null, '', false])('hosts %p keeps host and port', (hosts) => {
+  test('numeric string ports are accepted, as without hosts', () => {
+    expect(parseHosts({port: ' 5000 ' as any, hosts: [{host: 'a'}, {host: 'b', port: '6000' as any}]}))
+      .toEqual([{host: 'a', port: 5000}, {host: 'b', port: 6000}]);
+  });
+
+  test('warns when host is set together with hosts', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      new PlainConnection({host: 'primary', hosts: [{host: 'backup'}]});
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/host is ignored when hosts is set/));
+      warn.mockClear();
+      new PlainConnection({hosts: [{host: 'backup'}]});
+      new PlainConnection({host: 'primary'});
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test.each([undefined, null, '', false, []])('hosts %p keeps host and port', (hosts) => {
     const connection = new PlainConnection({host: 'logstash', port: 5000, hosts: hosts as any});
 
     expect(connection.endpoint()).toEqual({host: 'logstash', port: 5000});
@@ -96,6 +114,7 @@ describe('hosts option', () => {
   });
 
   test('starts at the first entry, ignores host, and rotates with wrap-around', () => {
+    jest.spyOn(console, 'warn').mockImplementationOnce(() => {});
     const connection = new PlainConnection({
       host: 'ignored',
       hosts: [{host: 'a', port: 1}, {host: 'b', port: 2}, {host: 'c', port: 3}],
@@ -248,6 +267,7 @@ describe('Manager with hosts', () => {
     connection.emit(ConnectionEvents.Error, Object.assign(new Error('expired'), {code: 'CERT_HAS_EXPIRED'}));
 
     expect(errors.map((error) => error.message)).toEqual(['Max retries reached, transport in silent mode, OFFLINE']);
+    expect((errors[0] as any).cause?.code).toBe('CERT_HAS_EXPIRED');
   });
 
   test('without hosts a non-retryable error still goes OFFLINE at once', () => {

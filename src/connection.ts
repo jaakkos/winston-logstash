@@ -52,12 +52,12 @@ function isValidPort(port: unknown): port is number {
 
 /**
  * The endpoints from the `hosts` option, or undefined when it is not set
- * (null, '' and false count as unset, as config loaders often write them).
+ * (null, '', false and [] count as unset, as config loaders often write them).
  * Entries without a port use the top-level `port`.
  */
 export function parseHosts(options?: ConnectionOptions): Array<{host: string; port: number}> | undefined {
   const hosts = options?.hosts as unknown;
-  if (hosts == null || hosts === '' || hosts === false) {
+  if (hosts == null || hosts === '' || hosts === false || (Array.isArray(hosts) && hosts.length === 0)) {
     return undefined;
   }
   if (!Array.isArray(hosts) || hosts.length === 0) {
@@ -68,11 +68,14 @@ export function parseHosts(options?: ConnectionOptions): Array<{host: string; po
     if (entry === null || typeof entry !== 'object' || typeof entry.host !== 'string' || entry.host === '') {
       throw new TypeError(`[winston-logstash] hosts[${index}].host must be a non-empty string`);
     }
-    const port = entry.port ?? defaultPort;
+    const rawPort: unknown = entry.port ?? defaultPort;
+    // Numeric strings (e.g. from environment variables) work without hosts
+    // too, since net.connect accepts them.
+    const port = typeof rawPort === 'string' && /^\d+$/.test(rawPort.trim()) ? Number(rawPort) : rawPort;
     if (!isValidPort(port)) {
       const source = entry.port == null ? ' (from the top-level port option)' : '';
       throw new TypeError(
-        `[winston-logstash] hosts[${index}].port must be an integer from 1 to 65535, got ${String(port)}${source}`);
+        `[winston-logstash] hosts[${index}].port must be an integer from 1 to 65535, got ${JSON.stringify(rawPort)}${source}`);
     }
     return {host: entry.host, port};
   });
@@ -92,6 +95,9 @@ export abstract class Connection extends EventEmitter implements IConnection {
     super();
     this.action = ConnectionActions.Initializing;
     this.endpoints = parseHosts(options);
+    if (this.endpoints && options?.host != null) {
+      console.warn('[winston-logstash] host is ignored when hosts is set; add it to hosts to use it.');
+    }
     if (this.endpoints) {
       this.host = this.endpoints[0].host;
       this.port = this.endpoints[0].port;

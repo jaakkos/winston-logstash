@@ -49,7 +49,8 @@ new LogstashTransport({
 * With `retry_transient_errors_only`, a non-retryable error (for example a certificate error) on one entry moves on to the next entry; the transport goes OFFLINE once that many entries in a row failed with non-retryable errors.
 * With `ssl_enable`, the same TLS options are used for every entry, and each entry's `host` is used for SNI and certificate verification unless `servername` is set.
 * The `connected` event gets the entry in use, `{host, port}` (only when `hosts` is set).
-* `null`, `''` and `false` count as unset. Invalid entries throw a `TypeError` when the transport is created: `hosts` must be a non-empty array, each `host` a non-empty string, each `port` an integer from 1 to 65535.
+* `null`, `''`, `false` and `[]` count as unset; a numeric string port such as `'5000'` is accepted. `host` is ignored when `hosts` is set, with a warning.
+* Set `socket_timeout_ms` for timely failover past an entry whose address drops packets: otherwise the move to the next entry waits for the operating system's connect timeout (about 2 minutes on Linux). Invalid entries throw a `TypeError` when the transport is created: `hosts` must be a non-empty array, each `host` a non-empty string, each `port` an integer from 1 to 65535.
 
 ### Retry Options
 

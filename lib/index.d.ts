@@ -193,7 +193,7 @@ declare module "connection" {
     }
     /**
      * The endpoints from the `hosts` option, or undefined when it is not set
-     * (null, '' and false count as unset, as config loaders often write them).
+     * (null, '', false and [] count as unset, as config loaders often write them).
      * Entries without a port use the top-level `port`.
      */
     export function parseHosts(options?: ConnectionOptions): Array<{
