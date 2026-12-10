@@ -62,6 +62,16 @@ declare module "types" {
          * (historical behavior).
          */
         close_timeout_ms?: number;
+        /**
+         * Opt-in recovery after OFFLINE. When set to a positive number of
+         * milliseconds, a transport that went OFFLINE (max retries reached, or a
+         * non-retryable error) keeps trying to connect once per interval, without
+         * emitting further events; when a connection succeeds it emits
+         * 'connected', sends the entries that were queued before the outage and
+         * leaves silent mode. Entries logged while silent stay dropped.
+         * Default: unset or 0 — OFFLINE is final (historical behavior).
+         */
+        recovery_interval_ms?: number;
     }
     export type QueueOverflowPolicy = 'drop_oldest' | 'drop_newest';
     /**
@@ -268,6 +278,11 @@ declare module "manager" {
         private drainCallbacks;
         private drainDeadline?;
         private isOffline;
+        private readonly recoveryIntervalMs;
+        private probeTimeout?;
+        private isRecovering;
+        private recoveryConfirmTimeout?;
+        private isClosed;
         private rotateOnRetry;
         private nonRetryableStreak;
         private stoppedByNonRetryable;
@@ -282,6 +297,14 @@ declare module "manager" {
         private onConnectionTimeout;
         private onConnectionError;
         private retry;
+        /**
+         * With recovery_interval_ms: one connection attempt after the interval.
+         * A failed attempt schedules the next one (onConnectionError), so there is
+         * never more than one probe socket at a time. The timer is unref'd: nothing
+         * waits on it, so it must not keep an otherwise finished process alive.
+         */
+        private scheduleProbe;
+        private clearRecoveryConfirm;
         /**
          * Connection and queue state for the transports' getStats().
          */
@@ -320,9 +343,31 @@ declare module "winston-logstash-latest" {
         private manager;
         private connection;
         private readonly acknowledgeOnEnqueue;
+        private silencedByOffline;
+        private emittingOfflineError;
+        private skipNextClose;
+        private skipCandidate?;
+        private skippedFor?;
+        private readonly onSkippedLoggerClosed;
+        private repiped;
         name: string;
         constructor(options: LogstashTransportOptions);
+        /**
+         * The OFFLINE 'error' makes Node's pipe() unpipe the transport from the
+         * logger, and winston-transport closes a transport when its logger
+         * unpipes it, which would stop recovery for good. winston then adds the
+         * transport back (winstonjs/winston#1364), but winston-transport only
+         * closes on the first unpipe. So with recovery_interval_ms: skip the close
+         * caused by the OFFLINE error, and close when that logger later unpipes
+         * the transport (logger.remove(), logger.close(), logger.end()) or emits
+         * 'close' (logger.close() while the transport is not piped back yet).
+         */
+        private keepOpenAcrossOfflineUnpipe;
+        /** The logger the close was skipped for is done with the transport. */
+        private closeForSkippedLogger;
         onError(error: Error): void;
+        private onOfflineAgain;
+        private onConnected;
         log(info: any, callback: Function): any;
         /**
          * A snapshot of the connection and queue state. Returns a new object on
@@ -344,9 +389,12 @@ declare module "winston-logstash" {
         private manager;
         private connection;
         private readonly acknowledgeOnEnqueue;
+        private silencedByOffline;
         constructor(options: LogstashOptions);
         log(level: any, msg: string, meta: Object, callback: Function): any;
         onError(error: Error): void;
+        private onOfflineAgain;
+        private onConnected;
         /**
          * A snapshot of the connection and queue state. Returns a new object on
          * each call.

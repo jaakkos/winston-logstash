@@ -73,6 +73,16 @@ export interface ConnectionManagerOptions {
    * (historical behavior).
    */
   close_timeout_ms?: number;
+  /**
+   * Opt-in recovery after OFFLINE. When set to a positive number of
+   * milliseconds, a transport that went OFFLINE (max retries reached, or a
+   * non-retryable error) keeps trying to connect once per interval, without
+   * emitting further events; when a connection succeeds it emits
+   * 'connected', sends the entries that were queued before the outage and
+   * leaves silent mode. Entries logged while silent stay dropped.
+   * Default: unset or 0 — OFFLINE is final (historical behavior).
+   */
+  recovery_interval_ms?: number;
 }
 
 export type QueueOverflowPolicy = 'drop_oldest' | 'drop_newest';

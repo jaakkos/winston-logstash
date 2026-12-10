@@ -304,6 +304,35 @@ describe('Manager with hosts', () => {
     }
   });
 
+  test('with recovery_interval_ms, each probe after OFFLINE tries the next endpoint', () => {
+    jest.useFakeTimers();
+    const connection = createMockConnection(true);
+    const manager = new Manager({max_connect_retries: 2, timeout_connect_retries: 10, recovery_interval_ms: 100}, connection);
+    const attempts: number[] = [];
+    (connection.connect as jest.Mock).mockImplementation(() => attempts.push(connection.current));
+    const errors: Error[] = [];
+    manager.on('error', (error: Error) => errors.push(error));
+    const connected: unknown[] = [];
+    manager.on('connected', (endpoint) => connected.push(endpoint));
+
+    manager.start();
+    connection.emit(ConnectionEvents.Error, new Error('ECONNREFUSED'));
+    jest.advanceTimersByTime(10);
+    connection.emit(ConnectionEvents.Error, new Error('ECONNREFUSED'));
+    expect(errors).toHaveLength(1);
+    for (let i = 0; i < 3; i++) {
+      jest.advanceTimersByTime(100);
+      connection.emit(ConnectionEvents.Error, new Error('ECONNREFUSED'));
+    }
+    jest.advanceTimersByTime(100);
+    connection.emit(ConnectionEvents.Connected);
+
+    expect(attempts).toEqual([0, 1, 0, 1, 0, 1]);
+    expect(errors).toHaveLength(1);
+    expect(connected).toEqual([{host: 'host1', port: 1}]);
+    manager.close();
+  });
+
   test('a lost connection fails over to the next endpoint', () => {
     jest.useFakeTimers();
     const connection = createMockConnection(true);

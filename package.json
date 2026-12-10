@@ -17,7 +17,9 @@
     "typecheck": "node node_modules/typescript7/bin/tsc --project tsconfig.json"
   },
   "files": [
-    "lib/"
+    "lib/",
+    "winston3.js",
+    "winston3.d.ts"
   ],
   "engines": {
     "node": ">=18"
