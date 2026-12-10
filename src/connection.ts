@@ -8,7 +8,7 @@
 import {Socket} from 'net';
 import {readFileSync} from 'fs';
 import tls from 'tls';
-import type {ConnectionOptions, SecureConnectionOptions} from './types';
+import type {ConnectionOptions, LogstashHost, SecureConnectionOptions} from './types';
 import {EventEmitter} from 'events';
 
 export enum ConnectionActions {
@@ -33,6 +33,49 @@ export interface IConnection extends EventEmitter {
   close(): void;
   send(message: string, callback: Function): boolean;
   readyToSend(): boolean;
+  /** With `hosts`: the endpoint the next connect() uses. */
+  endpoint?(): {host: string; port: number};
+  /** With `hosts`: move to the next endpoint; false when there is only one. */
+  nextEndpoint?(): boolean;
+  /** True when the `hosts` option is set. */
+  usesHosts?(): boolean;
+  /** The number of endpoints (1 without `hosts`). */
+  endpointCount?(): number;
+}
+
+const DEFAULT_HOST = '127.0.0.1';
+const DEFAULT_PORT = 28777;
+
+function isValidPort(port: unknown): port is number {
+  return typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+/**
+ * The endpoints from the `hosts` option, or undefined when it is not set
+ * (null, '' and false count as unset, as config loaders often write them).
+ * Entries without a port use the top-level `port`.
+ */
+export function parseHosts(options?: ConnectionOptions): Array<{host: string; port: number}> | undefined {
+  const hosts = options?.hosts as unknown;
+  if (hosts == null || hosts === '' || hosts === false) {
+    return undefined;
+  }
+  if (!Array.isArray(hosts) || hosts.length === 0) {
+    throw new TypeError('[winston-logstash] hosts must be a non-empty array of {host, port} objects');
+  }
+  const defaultPort = options?.port ?? DEFAULT_PORT;
+  return (hosts as LogstashHost[]).map((entry: LogstashHost, index: number) => {
+    if (entry === null || typeof entry !== 'object' || typeof entry.host !== 'string' || entry.host === '') {
+      throw new TypeError(`[winston-logstash] hosts[${index}].host must be a non-empty string`);
+    }
+    const port = entry.port ?? defaultPort;
+    if (!isValidPort(port)) {
+      const source = entry.port == null ? ' (from the top-level port option)' : '';
+      throw new TypeError(
+        `[winston-logstash] hosts[${index}].port must be an integer from 1 to 65535, got ${String(port)}${source}`);
+    }
+    return {host: entry.host, port};
+  });
 }
 
 export abstract class Connection extends EventEmitter implements IConnection {
@@ -41,13 +84,44 @@ export abstract class Connection extends EventEmitter implements IConnection {
   protected port: number;
   protected action: ConnectionActions;
   protected socketTimeoutMs: number;
+  // Failover endpoints (opt-in via hosts); undefined means host/port only.
+  private readonly endpoints?: Array<{host: string; port: number}>;
+  private endpointIndex = 0;
 
   constructor(options: ConnectionOptions) {
     super();
     this.action = ConnectionActions.Initializing;
-    this.host = options?.host ?? '127.0.0.1';
-    this.port = options?.port ?? 28777;
+    this.endpoints = parseHosts(options);
+    if (this.endpoints) {
+      this.host = this.endpoints[0].host;
+      this.port = this.endpoints[0].port;
+    } else {
+      this.host = options?.host ?? DEFAULT_HOST;
+      this.port = options?.port ?? DEFAULT_PORT;
+    }
     this.socketTimeoutMs = options?.socket_timeout_ms ?? 0;
+  }
+
+  endpoint(): {host: string; port: number} {
+    return {host: this.host, port: this.port};
+  }
+
+  usesHosts(): boolean {
+    return this.endpoints !== undefined;
+  }
+
+  endpointCount(): number {
+    return this.endpoints?.length ?? 1;
+  }
+
+  nextEndpoint(): boolean {
+    if (!this.endpoints || this.endpoints.length < 2) {
+      return false;
+    }
+    this.endpointIndex = (this.endpointIndex + 1) % this.endpoints.length;
+    this.host = this.endpoints[this.endpointIndex].host;
+    this.port = this.endpoints[this.endpointIndex].port;
+    return true;
   }
 
   private socketOnError(error: Error) {

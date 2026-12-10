@@ -11,9 +11,24 @@ import type {TransportStreamOptions} from 'winston-transport';
 export type LogEntry = [String, Function];
 export type LogEntries = [LogEntry];
 
+/** One Logstash endpoint in the `hosts` option. */
+export interface LogstashHost {
+  host: string;
+  /** Default: the top-level `port` option (28777 when unset). */
+  port?: number;
+}
+
 export interface ConnectionOptions {
   host?: string;
   port?: number;
+  /**
+   * Opt-in failover between several Logstash endpoints. When set, `host` is
+   * ignored and the transport connects to the first entry; whenever a
+   * connection attempt fails or an established connection is lost, the
+   * next attempt goes to the next entry (wrapping around). Retries count
+   * attempts across all entries. Default: unset — `host`/`port` only.
+   */
+  hosts?: LogstashHost[];
   /**
    * Idle socket timeout in ms. When set to a positive value, the socket
    * emits timeout (and the manager treats it like a connection error / retry).

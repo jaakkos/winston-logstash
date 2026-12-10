@@ -45,6 +45,14 @@ export class Manager extends EventEmitter {
   // Set when the transport went OFFLINE: nothing will be written any more.
   private isOffline = false;
 
+  // With hosts: whether the next retry should move to the next endpoint
+  // (not after an idle timeout of a working connection), and how many
+  // endpoints in a row failed with a non-retryable error.
+  private rotateOnRetry = true;
+  private nonRetryableStreak = 0;
+  // Why the last shouldTryToReconnect() said no, for the OFFLINE message.
+  private stoppedByNonRetryable = false;
+
   private connectionCallbacks: Map<ConnectionEvents, (e:Error) => void> = new Map<ConnectionEvents, () => void>;
 
   constructor(options: ConnectionManagerOptions, connection: IConnection) {
@@ -57,7 +65,7 @@ export class Manager extends EventEmitter {
     this.connectionCallbacks.set(ConnectionEvents.Closed, this.onConnectionClosed.bind(this));
     this.connectionCallbacks.set(ConnectionEvents.ClosedByServer, this.onConnectionError.bind(this));
     this.connectionCallbacks.set(ConnectionEvents.Error, this.onConnectionError.bind(this));
-    this.connectionCallbacks.set(ConnectionEvents.Timeout, this.onConnectionError.bind(this));
+    this.connectionCallbacks.set(ConnectionEvents.Timeout, this.onConnectionTimeout.bind(this));
     this.connectionCallbacks.set(ConnectionEvents.Drain, this.flush.bind(this));
 
     // Connection retry attributes
@@ -110,6 +118,15 @@ export class Manager extends EventEmitter {
         delayBeforeRetryMs: options?.timeout_connect_retries ?? 100,
       };
     }
+
+    const endpoints = connection?.endpointCount?.() ?? 1;
+    const {maxConnectRetries} = this.retryStrategy;
+    if (endpoints > 1 && maxConnectRetries >= 0 && Math.max(1, maxConnectRetries) < endpoints) {
+      const setting = options?.retryStrategy ? 'retryStrategy.maxConnectRetries' : 'max_connect_retries';
+      console.warn(`[winston-logstash] hosts has ${endpoints} entries but ${setting} allows only ` +
+        `${Math.max(1, maxConnectRetries)} connection attempts, so some entries are never tried before the ` +
+        `transport goes OFFLINE. Set ${setting} to at least the number of entries, or -1.`);
+    }
   }
 
   private addEventListeners() {
@@ -132,13 +149,19 @@ export class Manager extends EventEmitter {
 
   private onConnected() {
     this.isConnected = true;
+    this.nonRetryableStreak = 0;
     this.retries = 0;
     // Reset exponential backoff delay on successful connection
     if (this.retryStrategy.strategy === 'exponentialBackoff') {
       this.nextRetryDelayMs = this.retryStrategy.initialDelayMs ?? DEFAULT_INITIAL_DELAY_MS;
     }
     // Emit after resetting state so 'connected' listeners see current stats.
-    this.emit('connected');
+    if (this.connection.usesHosts?.()) {
+      // With hosts: tell listeners which endpoint is in use.
+      this.emit('connected', this.connection.endpoint?.());
+    } else {
+      this.emit('connected');
+    }
     this.flush();
   }
 
@@ -157,11 +180,28 @@ export class Manager extends EventEmitter {
   }
 
   private shouldTryToReconnect(error: Error) {
+    this.stoppedByNonRetryable = false;
     if (this.isRetryableError(error)) {
-      const {maxConnectRetries} = this.retryStrategy;
-      return maxConnectRetries < 0 || this.retries < maxConnectRetries;
+      this.nonRetryableStreak = 0;
+    } else {
+      // With hosts, a permanent error (e.g. a certificate) on one endpoint
+      // still lets the others be tried; OFFLINE once all of them failed so.
+      this.nonRetryableStreak++;
+      const endpoints = this.connection?.endpointCount?.() ?? 1;
+      if (this.nonRetryableStreak >= endpoints) {
+        this.stoppedByNonRetryable = true;
+        return false;
+      }
     }
-    return false;
+    const {maxConnectRetries} = this.retryStrategy;
+    return maxConnectRetries < 0 || this.retries < maxConnectRetries;
+  }
+
+  private onConnectionTimeout(error: Error) {
+    // An idle timeout (socket_timeout_ms) of a working connection says
+    // nothing about the endpoint: reconnect to the same one.
+    this.rotateOnRetry = !this.isConnected;
+    this.onConnectionError(error);
   }
 
   private onConnectionError(error: Error) {
@@ -174,7 +214,7 @@ export class Manager extends EventEmitter {
       this.isOffline = true;
       // A graceful close in progress has nothing left to wait for.
       process.nextTick(() => this.checkDrained());
-      const offlineError = this.isRetryableError(error) ?
+      const offlineError = !this.stoppedByNonRetryable ?
         new Error(MAX_RETRIES_OFFLINE_MESSAGE) :
         Object.assign(new Error(NON_RETRYABLE_OFFLINE_MESSAGE), {cause: error});
       this.emit('error', offlineError);
@@ -192,6 +232,11 @@ export class Manager extends EventEmitter {
     const self = this;
     this.connection.once(ConnectionEvents.Closed, () => {
       self.removeEventListeners();
+      // With hosts: the next attempt goes to the next endpoint.
+      if (self.rotateOnRetry) {
+        self.connection.nextEndpoint?.();
+      }
+      self.rotateOnRetry = true;
 
       // Calculate retry delay based on strategy
       let retryDelayMs: number;
