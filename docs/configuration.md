@@ -22,6 +22,36 @@ The transport automatically handles the following formatting:
 * `socket_timeout_ms`
   * Idle socket timeout in milliseconds. When set to a positive value, an idle socket emits a timeout and the transport retries the connection (same path as other connection errors).
   * Default: unset / `0` (disabled)
+* `hosts`
+  * Several Logstash endpoints for failover, as an array of `{host, port}`. See [Multiple hosts (failover)](#multiple-hosts-failover).
+  * Default: unset (only `host` and `port` are used)
+
+#### Multiple hosts (failover)
+
+Set `hosts` to give the transport more than one Logstash endpoint:
+
+``` js
+new LogstashTransport({
+  hosts: [
+    {host: 'logstash-1.internal', port: 28777},
+    {host: 'logstash-2.internal', port: 28777},
+    {host: 'logstash-3.internal'}, // uses the top-level port
+  ],
+  port: 28777,
+  max_connect_retries: -1,
+});
+```
+
+* When `hosts` is set, `host` is ignored. An entry without `port` uses the top-level `port` (default `28777`).
+* With `recovery_interval_ms`, each recovery attempt after OFFLINE goes to the next entry.
+* The transport connects to the first entry. Whenever a connection attempt fails, or an established connection is lost, the next attempt goes to the next entry, wrapping around to the first. It stays on an entry as long as the connection to it is up, and does not switch back to the first entry on its own. When Logstash (or a proxy in front of it) closes an established connection, the transport moves on to the next entry; an idle timeout (`socket_timeout_ms`) of a working connection reconnects to the same entry.
+* This is failover, not load balancing: entries are written to one at a time.
+* The retry options apply as usual, and `max_connect_retries` counts attempts across all entries. With the default of 4, each of two entries is tried twice before the transport goes OFFLINE; set it to at least the number of entries, or use `-1` or a `retryStrategy`. A warning is logged when it is lower than the number of entries. The retry delay does not restart when the transport moves to the next entry, so with `exponentialBackoff` each dead entry before a healthy one adds to the wait.
+* With `retry_transient_errors_only`, a non-retryable error (for example a certificate error) on one entry moves on to the next entry; the transport goes OFFLINE once that many entries in a row failed with non-retryable errors.
+* With `ssl_enable`, the same TLS options are used for every entry, and each entry's `host` is used for SNI and certificate verification unless `servername` is set.
+* The `connected` event gets the entry in use, `{host, port}` (only when `hosts` is set).
+* `null`, `''`, `false` and `[]` count as unset; a numeric string port such as `'5000'` is accepted. `host` is ignored when `hosts` is set, with a warning.
+* Set `socket_timeout_ms` for timely failover past an entry whose address drops packets: otherwise the move to the next entry waits for the operating system's connect timeout (about 2 minutes on Linux). Invalid entries throw a `TypeError` when the transport is created: `hosts` must be a non-empty array, each `host` a non-empty string, each `port` an integer from 1 to 65535.
 
 ### Retry Options
 
@@ -281,7 +311,7 @@ Both transports emit connection lifecycle events and expose a `getStats()` snaps
 
 Events (emitted on the transport, asynchronously on the next tick):
 
-* `connected`: the socket to Logstash is open. Emitted on the first connection, after every reconnect, and when the transport recovers after OFFLINE (with `recovery_interval_ms`).
+* `connected`: the socket to Logstash is open. Emitted on the first connection, after every reconnect, and when the transport recovers after OFFLINE (with `recovery_interval_ms`). With `hosts`, the listener gets the entry in use, `{host, port}`.
 * `retrying`: the connection failed or was closed by Logstash, and the transport will try again.
 * `error`: unchanged. Emitted once when the transport goes OFFLINE (silent mode). With `recovery_interval_ms`, once per outage.
 * `close_timeout`: a graceful close (with `close_timeout_ms`) reached its deadline. The listener gets `{undelivered}`, the number of entries that were not written. See [Graceful shutdown](#graceful-shutdown).

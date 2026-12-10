@@ -3,9 +3,23 @@ declare module "types" {
     import { TransportStreamOptions } from 'winston-transport';
     export type LogEntry = [String, Function];
     export type LogEntries = [LogEntry];
+    /** One Logstash endpoint in the `hosts` option. */
+    export interface LogstashHost {
+        host: string;
+        /** Default: the top-level `port` option (28777 when unset). */
+        port?: number;
+    }
     export interface ConnectionOptions {
         host?: string;
         port?: number;
+        /**
+         * Opt-in failover between several Logstash endpoints. When set, `host` is
+         * ignored and the transport connects to the first entry; whenever a
+         * connection attempt fails or an established connection is lost, the
+         * next attempt goes to the next entry (wrapping around). Retries count
+         * attempts across all entries. Default: unset — `host`/`port` only.
+         */
+        hosts?: LogstashHost[];
         /**
          * Idle socket timeout in ms. When set to a positive value, the socket
          * emits timeout (and the manager treats it like a connection error / retry).
@@ -175,14 +189,43 @@ declare module "connection" {
         close(): void;
         send(message: string, callback: Function): boolean;
         readyToSend(): boolean;
+        /** With `hosts`: the endpoint the next connect() uses. */
+        endpoint?(): {
+            host: string;
+            port: number;
+        };
+        /** With `hosts`: move to the next endpoint; false when there is only one. */
+        nextEndpoint?(): boolean;
+        /** True when the `hosts` option is set. */
+        usesHosts?(): boolean;
+        /** The number of endpoints (1 without `hosts`). */
+        endpointCount?(): number;
     }
+    /**
+     * The endpoints from the `hosts` option, or undefined when it is not set
+     * (null, '', false and [] count as unset, as config loaders often write them).
+     * Entries without a port use the top-level `port`.
+     */
+    export function parseHosts(options?: ConnectionOptions): Array<{
+        host: string;
+        port: number;
+    }> | undefined;
     export abstract class Connection extends EventEmitter implements IConnection {
         protected socket: Socket | undefined;
         protected host: string;
         protected port: number;
         protected action: ConnectionActions;
         protected socketTimeoutMs: number;
+        private readonly endpoints?;
+        private endpointIndex;
         constructor(options: ConnectionOptions);
+        endpoint(): {
+            host: string;
+            port: number;
+        };
+        usesHosts(): boolean;
+        endpointCount(): number;
+        nextEndpoint(): boolean;
         private socketOnError;
         private socketOnTimeout;
         protected socketOnConnect(): void;
@@ -240,6 +283,9 @@ declare module "manager" {
         private isRecovering;
         private recoveryConfirmTimeout?;
         private isClosed;
+        private rotateOnRetry;
+        private nonRetryableStreak;
+        private stoppedByNonRetryable;
         private connectionCallbacks;
         constructor(options: ConnectionManagerOptions, connection: IConnection);
         private addEventListeners;
