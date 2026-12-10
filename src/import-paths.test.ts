@@ -115,28 +115,26 @@ describe('import paths', () => {
     expect(run('esm.mjs')).toBe('true');
   });
 
-  test('TypeScript: both Winston 3.x paths are typed (CommonJS and ESM consumers)', () => {
+  test('TypeScript: winston-logstash/winston3 is typed (CommonJS and ESM consumers)', () => {
     write('cjs.ts', `
       import LogstashTransport = require('winston-logstash/winston3');
-      import Latest = require('winston-logstash/lib/winston-logstash-latest');
       import {hire} from 'manager';
-      const transport: Latest = new LogstashTransport({host: 'logstash', port: 28777, max_queue_size: 10});
+      const transport: LogstashTransport = new LogstashTransport({host: 'logstash', port: 28777, max_queue_size: 10});
       const queued: number = transport.getStats().queueLength;
-      // The README example (node_name is a Winston 2.x option) compiles.
-      new Latest({port: 28777, node_name: 'my node name', host: '127.0.0.1', level: 'info', label: 'app', meta: {env: 'prod'}});
+      new LogstashTransport({port: 28777, host: '127.0.0.1', level: 'info'});
       const options: LogstashTransport.LogstashTransportOptions = {ssl_enable: true, ca_content: 'pem'};
-      new LogstashTransport(options);
+      const retry: LogstashTransport.RetryStrategy = {strategy: 'fixedDelay', maxConnectRetries: 1, delayBeforeRetryMs: 1};
+      new LogstashTransport({...options, retryStrategy: retry});
       // @ts-expect-error unknown options are rejected, so the types are real
       new LogstashTransport({no_such_option: true});
-      // @ts-expect-error the deep import is typed as well
-      new Latest({no_such_option: true});
+      // @ts-expect-error internal types are not exported
+      export type Entry = LogstashTransport.LogEntry;
       export {queued, hire};
     `);
     write('esm.mts', `
       import LogstashTransport from 'winston-logstash/winston3.js';
-      import Latest from 'winston-logstash/lib/winston-logstash-latest.js';
       import winston from 'winston';
-      const transport: Latest = new LogstashTransport({host: 'logstash'});
+      const transport = new LogstashTransport({host: 'logstash'});
       winston.createLogger({transports: [transport]});
       transport.close();
       // @ts-expect-error unknown options are rejected
@@ -146,6 +144,19 @@ describe('import paths', () => {
     // Checked against Winston 3 typings and without skipLibCheck, so errors
     // inside the published declarations are reported too.
     expect(typecheck(['cjs.ts', 'esm.mts'])).toBe('');
+  }, 30000);
+
+  test('TypeScript: the deep import stays untyped, so existing code compiles as before', () => {
+    write('deep.ts', `
+      import Latest = require('winston-logstash/lib/winston-logstash-latest');
+      // Anything goes on an untyped import, as before this alias existed.
+      const transport = new Latest({port: process.env.PORT, node_name: 'node', anything: true});
+      transport.manager.close();
+    `);
+
+    expect(typecheck(['deep.ts'], {noImplicitAny: false})).toBe('');
+    // Under noImplicitAny it is still the same TS7016 as before.
+    expect(typecheck(['deep.ts'])).toMatch(/TS7016/);
   }, 30000);
 
   test('TypeScript: the package root keeps its Winston 2.x typings', () => {
@@ -159,6 +170,27 @@ describe('import paths', () => {
     expect(typecheck(['main.ts'], {skipLibCheck: true})).toBe('');
   }, 30000);
 
+  test('the committed typings match a fresh build', () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'winston-logstash-dts-'));
+    try {
+      const tmp = path.join(scratch, 'tmp');
+      fs.mkdirSync(path.join(scratch, 'lib'));
+      execFileSync(process.execPath, [tsc, '--project', 'tsconfig.types.json', '--outDir', tmp], {cwd: root});
+      execFileSync(process.execPath, [path.join(root, 'scripts', 'build-index-dts.js')], {
+        cwd: root,
+        env: {...process.env, DTS_TMP_DIR: tmp, DTS_OUT_DIR: scratch},
+      });
+
+      // If this fails, run `npm run build` and commit lib/ and winston3.d.ts.
+      for (const file of ['lib/index.d.ts', 'winston3.d.ts']) {
+        expect(fs.readFileSync(path.join(scratch, file), 'utf8')).toBe(fs.readFileSync(path.join(root, file), 'utf8'));
+      }
+      expect(fs.existsSync(tmp)).toBe(false);
+    } finally {
+      fs.rmSync(scratch, {recursive: true, force: true});
+    }
+  }, 60000);
+
   test('the alias files are published', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
@@ -167,8 +199,10 @@ describe('import paths', () => {
     expect(pkg.exports).toBeUndefined();
     expect(pkg.main).toBe('./lib/winston-logstash');
     expect(pkg.types).toBe('./lib/index.d.ts');
-    for (const file of ['winston3.js', 'winston3.d.ts', 'lib/winston-logstash-latest.d.ts']) {
+    for (const file of ['winston3.js', 'winston3.d.ts']) {
       expect(fs.existsSync(path.join(root, file))).toBe(true);
     }
+    // The deep import deliberately has no declarations (see AGENTS.md).
+    expect(fs.existsSync(path.join(root, 'lib', 'winston-logstash-latest.d.ts'))).toBe(false);
   });
 });

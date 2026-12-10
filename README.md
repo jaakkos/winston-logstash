@@ -43,7 +43,6 @@ const logger = winston.createLogger({
   transports: [
     new LogstashTransport({
       port: 28777,
-      node_name: "my node name",
       host: "127.0.0.1",
     }),
   ],
@@ -52,9 +51,9 @@ const logger = winston.createLogger({
 logger.info("Hello world!");
 ```
 
-`winston-logstash/winston3` is the same transport as `winston-logstash/lib/winston-logstash-latest`, which keeps working unchanged. The package root (`require("winston-logstash")`) stays the Winston 2.x transport.
+`winston-logstash/winston3` (added after 2.3.0) is the same transport as `winston-logstash/lib/winston-logstash-latest`, which keeps working unchanged; on 2.3.0 and older, use the deep import. The package root (`require("winston-logstash")`) stays the Winston 2.x transport.
 
-ES modules and TypeScript (both paths are typed):
+ES modules and TypeScript (`winston-logstash/winston3` comes with TypeScript types; the deep import stays untyped, as before):
 
 ``` js
 // ES modules: Node.js needs the .js extension on package subpaths
