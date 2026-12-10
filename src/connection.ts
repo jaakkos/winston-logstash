@@ -5,10 +5,11 @@
  *
  */
 
-import {Socket} from 'net';
+import {Socket, isIPv6} from 'net';
+import dgram from 'dgram';
 import {readFileSync} from 'fs';
 import tls from 'tls';
-import type {ConnectionOptions, LogstashHost, SecureConnectionOptions} from './types';
+import type {ConnectionOptions, InstanceOptions, LogstashHost, SecureConnectionOptions} from './types';
 import {EventEmitter} from 'events';
 
 export enum ConnectionActions {
@@ -26,6 +27,8 @@ export enum ConnectionEvents {
   Error = 'connection:error',
   Timeout = 'connection:timeout',
   Drain = 'connection:drain',
+  /** UDP only: an entry too large for one datagram was not sent. */
+  Dropped = 'connection:dropped',
 }
 
 export interface IConnection extends EventEmitter {
@@ -262,4 +265,121 @@ export class SecureConnection extends Connection {
       this.emit(ConnectionEvents.Error, error);
     }
   }
+}
+
+/** Largest UDP payload over IPv4 (65,535 - 8 byte UDP - 20 byte IP header). */
+export const MAX_UDP_PAYLOAD_BYTES = 65507;
+
+/**
+ * Opt-in UDP transport (protocol: 'udp'). Each entry is one datagram. There
+ * is no TLS and no delivery guarantee: Logstash being down or a full
+ * receive buffer loses entries without an error.
+ */
+export class UdpConnection extends Connection {
+  private udpSocket: dgram.Socket | undefined;
+  private connected = false;
+
+  connect() {
+    super.connect();
+    try {
+      // A connected UDP socket: send() needs no address, and errors such
+      // as ICMP port unreachable are reported on the socket.
+      const socket = dgram.createSocket(isIPv6(this.host) ? 'udp6' : 'udp4');
+      this.udpSocket = socket;
+      socket.once('error', (error) => {
+        this.connected = false;
+        this.emit(ConnectionEvents.Error, error);
+      });
+      socket.connect(this.port, this.host, (error?: Error) => {
+        // DNS and address errors come here, not as an 'error' event.
+        if (error) {
+          this.emit(ConnectionEvents.Error, error);
+          return;
+        }
+        this.connected = true;
+        this.emit(ConnectionEvents.Connected);
+      });
+    } catch (error) {
+      this.emit(ConnectionEvents.Error, error);
+    }
+  }
+
+  close() {
+    this.action = ConnectionActions.Closing;
+    const socket = this.udpSocket;
+    this.udpSocket = undefined;
+    this.connected = false;
+    if (socket) {
+      socket.removeAllListeners();
+      // close() throws when the socket is already closed.
+      socket.on('error', () => {});
+      try {
+        socket.close();
+      } catch {
+        // already closed
+      }
+    }
+    this.emit(ConnectionEvents.Closed);
+  }
+
+  send(message: string, writeCallback: (error?: Error) => void): boolean {
+    const socket = this.udpSocket;
+    if (!socket || !this.connected) {
+      return false;
+    }
+    const bytes = Buffer.byteLength(message, 'utf8');
+    if (bytes > MAX_UDP_PAYLOAD_BYTES) {
+      // Can't be sent as one datagram, and retrying would never succeed:
+      // report it and move on.
+      this.emit(ConnectionEvents.Dropped, {reason: 'message_too_large', bytes});
+      process.nextTick(writeCallback);
+      return true;
+    }
+    socket.send(message, (error) => {
+      if (!error) {
+        writeCallback();
+        return;
+      }
+      if ((error as NodeJS.ErrnoException).code === 'EMSGSIZE') {
+        // Too large for this OS (e.g. macOS caps datagrams at 9216 bytes by
+        // default): retrying would fail forever and stall the queue.
+        this.emit(ConnectionEvents.Dropped, {reason: 'message_too_large', bytes});
+        writeCallback();
+        return;
+      }
+      // Keep the entry queued and reconnect through the usual retry path;
+      // dgram does not also emit 'error' when a callback is given.
+      writeCallback(error);
+      if (this.udpSocket === socket) {
+        this.connected = false;
+        this.emit(ConnectionEvents.Error, error);
+      }
+    });
+    return true;
+  }
+
+  readyToSend(): boolean {
+    return this.connected && this.udpSocket !== undefined;
+  }
+}
+
+/**
+ * The connection for the transport options: TCP (default), TLS with
+ * ssl_enable, or UDP with protocol: 'udp'.
+ */
+export function createConnection(options: InstanceOptions): IConnection {
+  const raw: unknown = options?.protocol;
+  const protocol = typeof raw === 'string' ? raw.trim().toLowerCase() : raw;
+  // Before protocol existed the key was ignored, so anything other than
+  // 'udp' keeps using TCP; an unknown value only warns.
+  if (protocol !== undefined && protocol !== null && protocol !== false && protocol !== '' && protocol !== 'tcp' && protocol !== 'udp') {
+    console.warn(`[winston-logstash] unknown protocol ${String(raw)}; using tcp. Use 'tcp' or 'udp'.`);
+  }
+  if (protocol === 'udp') {
+    if (options?.ssl_enable) {
+      throw new TypeError('[winston-logstash] protocol \'udp\' cannot be used with ssl_enable: UDP has no TLS');
+    }
+    return new UdpConnection(options);
+  }
+  return options?.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
 }
