@@ -56,6 +56,7 @@ jobs:
         working-directory: ./test-bench/logstash/
         run: |
           npx --yes wait-on --timeout 30000 --verbose tcp:localhost:9777 &&
+          npx --yes wait-on --timeout 30000 --verbose tcp:localhost:9666 &&
           npx --yes wait-on --timeout 30000 --verbose tcp:localhost:9888 &&
           npx --yes wait-on --timeout 30000 --verbose tcp:localhost:9999 &&
           docker compose logs --no-color logstash

@@ -8,8 +8,8 @@
   },
   "author": "",
   "license": "MIT",
-  "dependencies": {},
   "devDependencies": {
+    "@elastic/ecs-winston-format": "^1.5.3",
     "jest": "30.5.2",
     "winston": "3.19.0",
     "winston-logstash": "file:../../."
