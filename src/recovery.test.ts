@@ -226,6 +226,25 @@ describe('Manager recovery after OFFLINE', () => {
     expect(connection.connect).toHaveBeenCalledTimes(attempts + 1);
   });
 
+  test('the confirm window is at most 5 seconds, even with a long interval', () => {
+    const interval = 10 * 60 * 1000;
+    const {connection, manager, events, errors} = goOffline({recovery_interval_ms: interval});
+    const offline = jest.fn();
+    manager.on('offline', offline);
+    jest.advanceTimersByTime(interval);
+    accept(connection);
+    jest.advanceTimersByTime(5000);
+
+    // Logstash restarts briefly: the normal retry cycle, not a 10 minute wait.
+    connection.emit(ConnectionEvents.ClosedByServer);
+    jest.advanceTimersByTime(RETRY_MS);
+
+    expect(offline).not.toHaveBeenCalled();
+    expect(events).toEqual(['connected', 'retrying']);
+    expect(errors).toHaveLength(1);
+    expect(connection.connect).toHaveBeenCalledTimes(4);
+  });
+
   test('an idle timeout during the confirm window confirms the recovery', () => {
     const {connection, manager, events, errors} = goOffline({recovery_interval_ms: INTERVAL_MS});
     const offline = jest.fn();

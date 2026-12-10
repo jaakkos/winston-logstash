@@ -14,6 +14,9 @@ const DEFAULT_INITIAL_DELAY_MS = 100;
 function noop() {}
 // Largest delay setTimeout accepts (2^31 - 1 ms); larger values fire at once.
 const MAX_TIMEOUT_MS = 2147483647;
+// A recovered connection that fails within this long (or within
+// recovery_interval_ms, if shorter) means the outage is still going on.
+const RECOVERY_CONFIRM_MAX_MS = 5000;
 const MAX_RETRIES_OFFLINE_MESSAGE =
   'Max retries reached, transport in silent mode, OFFLINE';
 const NON_RETRYABLE_OFFLINE_MESSAGE =
@@ -161,7 +164,7 @@ export class Manager extends EventEmitter {
       this.recoveryConfirmTimeout = setTimeout(() => {
         this.recoveryConfirmTimeout = undefined;
         this.isRecovering = false;
-      }, this.recoveryIntervalMs);
+      }, Math.min(this.recoveryIntervalMs, RECOVERY_CONFIRM_MAX_MS));
       this.recoveryConfirmTimeout.unref?.();
     }
     this.retries = 0;
