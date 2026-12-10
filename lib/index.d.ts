@@ -136,6 +136,21 @@ declare module "types" {
         meta?: Object;
     }
     export interface LogstashTransportOptions extends TransportStreamOptions, InstanceOptions {
+        /**
+         * Winston 2.x option. The Winston 3.x transport ignores it; it is accepted
+         * so that code written before this transport had types still compiles.
+         */
+        node_name?: string;
+        /**
+         * Winston 2.x option. The Winston 3.x transport ignores it; it is accepted
+         * so that code written before this transport had types still compiles.
+         */
+        label?: string;
+        /**
+         * Winston 2.x option. The Winston 3.x transport ignores it; it is accepted
+         * so that code written before this transport had types still compiles.
+         */
+        meta?: Object;
     }
     export interface LogstashTransportSSLOptions extends SecureConnectionOptions {
     }
