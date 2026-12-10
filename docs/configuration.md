@@ -60,6 +60,61 @@ The transport automatically handles the following formatting:
       }
       ```
   * For production services, exponential backoff with unlimited retries is recommended to handle temporary outages gracefully.
+* `recovery_interval_ms`
+  * Keep trying to reconnect, once per this many milliseconds, after the transport went OFFLINE. See [Recovering after OFFLINE](#recovering-after-offline).
+  * Default: unset / `0` (OFFLINE is final)
+
+#### Recovering after OFFLINE
+
+By default, once the transport runs out of retries (or, with `retry_transient_errors_only`, hits a non-retryable error) it emits the OFFLINE `error`, goes silent and stays that way until the process restarts. With the default 4 retries 100 ms apart, a Logstash restart of half a second is enough for that.
+
+Set `recovery_interval_ms` to opt in to recovery:
+
+* After the OFFLINE `error`, the transport makes one connection attempt every `recovery_interval_ms` milliseconds. Failed attempts emit nothing: no `retrying` and no further `error`. The OFFLINE `error` is still emitted exactly once per outage, so you can keep alerting on it.
+* It probes after both causes of OFFLINE: running out of retries, and a non-retryable error (a certificate can be fixed or rotated without restarting the app).
+* When an attempt succeeds, the transport emits `connected`, leaves silent mode (`getStats().silent` is `false` again) and goes back to the normal retry cycle, so a later outage again goes through `retrying`, the OFFLINE `error` and probing.
+* If the recovered connection fails within `recovery_interval_ms` or 5 seconds, whichever is shorter, the outage is treated as still going on: the transport goes back to silent mode and probing, without `retrying` or another OFFLINE `error`. This happens behind a TCP proxy or load balancer that accepts connections while Logstash itself is down; each such probe still emits `connected` (with no event when it drops again), and entries written in that moment can be lost. To monitor the state, read `getStats().silent` and `getStats().connected` rather than relying on events alone. An idle timeout (`socket_timeout_ms`) in that window counts as a working connection.
+* After that window, a lost connection goes through the normal retry cycle again.
+* Entries that were still queued when the transport went OFFLINE are sent after it recovers, in order (`max_queue_size` bounds how many). Entries logged while the transport was silent are dropped, as without the option.
+* Like `max_queue_size`, `recovery_interval_ms` makes each entry acknowledged as soon as it is queued (see [Queue and backpressure](#queue-and-backpressure)), so winston does not hold entries back in its own buffers during an outage and send them all after recovery.
+* A `silent: true` that you set yourself (when creating the transport, or before the outage) is never cleared.
+* Winston 3.x: recovery needs winston 3.2 or later, which adds a transport back to the logger after it emitted an error. With older 3.x versions the transport is closed on the OFFLINE error, as without the option. To stop the transport from an `error` listener, call `transport.close()` (or `logger.close()`): winston adds a transport back to its logger after an error, so `logger.remove(transport)` inside a listener on the transport itself does not stop it.
+* `close()` (and, for Winston 3, `logger.close()`) stops probing. A graceful close (`close_timeout_ms`) while OFFLINE still returns at once.
+* The timer between attempts does not keep the process alive, so an app that is otherwise done still exits while Logstash is down. An attempt that is already connecting can delay the exit until it fails. If Logstash's address drops packets instead of refusing connections, that takes as long as the operating system's connect timeout (about 2 minutes on Linux) unless `socket_timeout_ms` is set, and probes are that far apart.
+* It must be a non-negative number up to 2147483647; other values throw a `TypeError` when the transport is created.
+
+Rather than `max_connect_retries: -1`, use a finite `max_connect_retries` with `recovery_interval_ms`: the logger is not held up while Logstash is down, and the OFFLINE `error` still tells you about the outage. Add `max_queue_size` to keep the entries queued before the outage bounded.
+
+##### Winston 3.x
+
+``` js
+const transport = new LogstashTransport({
+  host: 'logstash',
+  port: 28777,
+  max_connect_retries: 4,
+  recovery_interval_ms: 5000,
+  max_queue_size: 1000,
+});
+const logger = winston.createLogger({transports: [transport]});
+
+logger.on('error', (error) => console.error('Logstash OFFLINE, will keep trying', error.message));
+transport.on('connected', () => console.info('Logstash connected'));
+```
+
+##### Winston 2.x
+
+``` js
+const transport = new transports.Logstash({
+  host: 'logstash',
+  port: 28777,
+  max_connect_retries: 4,
+  recovery_interval_ms: 5000,
+});
+const logger = new winston.Logger({transports: [transport]});
+
+transport.on('error', (error) => console.error('Logstash OFFLINE, will keep trying', error.message));
+transport.on('connected', () => console.info('Logstash connected'));
+```
 
 ### SSL Options
 
@@ -141,7 +196,7 @@ Invalid values throw a `TypeError` when the transport is created. `queue_overflo
 
 Things to know:
 
-* `close_timeout_ms` (see [Graceful shutdown](#graceful-shutdown)) also turns on acknowledge-on-enqueue; without `max_queue_size` the queue is then unbounded.
+* `close_timeout_ms` (see [Graceful shutdown](#graceful-shutdown)) and `recovery_interval_ms` (see [Recovering after OFFLINE](#recovering-after-offline)) also turn on acknowledge-on-enqueue; without `max_queue_size` the queue is then unbounded.
 * Acknowledged no longer means delivered. Winston's `finish` event and log callbacks fire once entries are queued, not written. An entry dropped because the queue was full is lost; listen to `dropped` and read `getStats().dropped` to see how many.
 * By default `close()` does not wait for the queue: entries still waiting when the transport is closed or the process exits are lost. Set `close_timeout_ms` to write them first (see [Graceful shutdown](#graceful-shutdown)).
 * Memory is bounded by `max_queue_size` (plus one) times the size of your entries.
@@ -226,9 +281,9 @@ Both transports emit connection lifecycle events and expose a `getStats()` snaps
 
 Events (emitted on the transport, asynchronously on the next tick):
 
-* `connected`: the socket to Logstash is open. Emitted on the first connection and after every reconnect.
+* `connected`: the socket to Logstash is open. Emitted on the first connection, after every reconnect, and when the transport recovers after OFFLINE (with `recovery_interval_ms`).
 * `retrying`: the connection failed or was closed by Logstash, and the transport will try again.
-* `error`: unchanged. Emitted once when the transport goes OFFLINE (silent mode).
+* `error`: unchanged. Emitted once when the transport goes OFFLINE (silent mode). With `recovery_interval_ms`, once per outage.
 * `close_timeout`: a graceful close (with `close_timeout_ms`) reached its deadline. The listener gets `{undelivered}`, the number of entries that were not written. See [Graceful shutdown](#graceful-shutdown).
 * `dropped`: entries were dropped because the bounded queue was full (only with `max_queue_size`, see [Queue and backpressure](#queue-and-backpressure)). The listener gets `{count, reason: 'queue_full'}`, at most once per tick.
 
@@ -238,7 +293,7 @@ Events (emitted on the transport, asynchronously on the next tick):
 * `queueLength`: log entries not yet written to the socket, including one whose write is in flight.
 * `retries`: connection attempts since the last successful connection. It is `0` on the first `retrying` after an established connection drops, and counts up from there.
 * `dropped`: entries dropped because the bounded queue was full. Always `0` without `max_queue_size`.
-* `silent`: `true` while the transport drops logs: after it went OFFLINE, or when it was created with `silent: true`.
+* `silent`: `true` while the transport drops logs: after it went OFFLINE (until it recovers, with `recovery_interval_ms`), or when it was created with `silent: true`.
 
 #### Winston 3.x
 
