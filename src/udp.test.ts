@@ -1,5 +1,6 @@
 import {describe, expect, test, afterEach, jest} from '@jest/globals';
 import dgram from 'dgram';
+import dns from 'dns';
 import net from 'net';
 import {createConnection, MAX_UDP_PAYLOAD_BYTES, PlainConnection, SecureConnection, UdpConnection} from './connection';
 import {Logstash} from './winston-logstash';
@@ -41,7 +42,7 @@ describe('protocol option', () => {
       .toBeInstanceOf(SecureConnection);
   });
 
-  test.each(['udp', 'UDP', ' udp\n'])('protocol %p uses UDP', (protocol) => {
+  test.each(['udp', 'UDP', ' udp\n', 'udp4', 'UDP6'])('protocol %p uses UDP', (protocol) => {
     expect(createConnection({protocol: protocol as any})).toBeInstanceOf(UdpConnection);
   });
 
@@ -222,6 +223,85 @@ describe('UdpConnection', () => {
     connection.close();
   });
 
+  /** Records the sockets UdpConnection creates. */
+  function trackSockets() {
+    const created: Array<{type: string; socket: dgram.Socket}> = [];
+    const original = dgram.createSocket;
+    jest.spyOn(dgram, 'createSocket').mockImplementation(((type: any) => {
+      const socket = original(type);
+      created.push({type, socket});
+      return socket;
+    }) as any);
+    return created;
+  }
+
+  function closed(socket: dgram.Socket, timeoutMs = 2000) {
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), timeoutMs);
+      socket.once('close', () => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+    });
+  }
+
+  test('close() right after connect() really closes the socket (process can exit)', async () => {
+    const created = trackSockets();
+    try {
+      const connection = new UdpConnection({host: '127.0.0.1', port: 9});
+      connection.connect();
+      expect(created).toHaveLength(1);
+      const done = closed(created[0].socket);
+      connection.close();
+      expect(await done).toBe(true);
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  test('close() while the host name is resolving opens no socket', async () => {
+    const created = trackSockets();
+    const connectedSpy = jest.fn();
+    try {
+      const connection = new UdpConnection({host: 'localhost', port: 9});
+      connection.on('connection:connected', connectedSpy);
+      connection.connect();
+      connection.close();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(created).toHaveLength(0);
+      expect(connectedSpy).not.toHaveBeenCalled();
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  test('a host name is resolved first, and an IPv6 answer gets a udp6 socket', async () => {
+    let server;
+    try {
+      server = await udpServer('udp6', '::1');
+    } catch {
+      return; // no IPv6 on this machine
+    }
+    sockets.push(server.socket);
+    const created = trackSockets();
+    jest.spyOn(dns, 'lookup').mockImplementation(((_host: string, callback: any) => {
+      process.nextTick(callback, null, '::1', 6);
+    }) as any);
+    try {
+      const connection = new UdpConnection({host: 'logstash.ipv6-only.test', port: server.port});
+      const connected = once(connection, 'connection:connected');
+      connection.connect();
+      await connected;
+      connection.send('named v6\n', () => {});
+      await waitFor(() => server.datagrams.length === 1);
+      connection.close();
+      expect(created.map((entry) => entry.type)).toEqual(['udp6']);
+      expect(server.datagrams).toEqual(['named v6\n']);
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
   test('an invalid port is reported as a connection error', async () => {
     const connection = new UdpConnection({host: '127.0.0.1', port: 70000});
     const error = once(connection, 'connection:error');
@@ -294,6 +374,26 @@ describe.each(transports)('%s transport with protocol udp', (_name, create, log)
       expect(tcpConnections).toBe(0);
     } finally {
       await new Promise((resolve) => tcp.close(resolve));
+    }
+  });
+
+  test('close() straight after logging closes the UDP socket', async () => {
+    const created: dgram.Socket[] = [];
+    const original = dgram.createSocket;
+    jest.spyOn(dgram, 'createSocket').mockImplementation(((type: any) => {
+      const socket = original(type);
+      created.push(socket);
+      return socket;
+    }) as any);
+    try {
+      const closing = create({host: '127.0.0.1', port: 9, protocol: 'udp'});
+      log(closing, 'last words');
+      expect(created).toHaveLength(1);
+      const done = new Promise((resolve) => created[0].once('close', () => resolve(true)));
+      closing.close();
+      expect(await Promise.race([done, new Promise((resolve) => setTimeout(() => resolve(false), 2000))])).toBe(true);
+    } finally {
+      jest.restoreAllMocks();
     }
   });
 

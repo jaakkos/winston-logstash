@@ -109,7 +109,10 @@ declare module "types" {
      * in later versions; existing fields keep their meaning.
      */
     export interface LogstashTransportStats {
-        /** Entries dropped because the queue was full (only with max_queue_size). */
+        /**
+         * Entries dropped because the queue was full (only with max_queue_size),
+         * or too large for one datagram (only with protocol: 'udp').
+         */
         dropped: number;
         /** True after 'connected' (TLS handshake done) until the connection fails or closes. */
         connected: boolean;
@@ -258,7 +261,11 @@ declare module "connection" {
         static createSecureContextOptions(options: SecureConnectionOptions): tls.ConnectionOptions;
         connect(): void;
     }
-    /** Largest UDP payload over IPv4 (65,535 - 8 byte UDP - 20 byte IP header). */
+    /**
+     * Largest UDP payload over IPv4 (65,535 - 8 byte UDP - 20 byte IP header).
+     * Also used for IPv6 (which allows 65,527) so the limit does not depend on
+     * how the host name resolves.
+     */
     export const MAX_UDP_PAYLOAD_BYTES = 65507;
     /**
      * Opt-in UDP transport (protocol: 'udp'). Each entry is one datagram. There
@@ -268,7 +275,11 @@ declare module "connection" {
     export class UdpConnection extends Connection {
         private udpSocket;
         private connected;
+        private onSocketError;
+        /** Bumped by connect() and close(), so a stale DNS answer is ignored. */
+        private attempt;
         connect(): void;
+        private open;
         close(): void;
         send(message: string, writeCallback: (error?: Error) => void): boolean;
         readyToSend(): boolean;

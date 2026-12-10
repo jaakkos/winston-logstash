@@ -5,7 +5,8 @@
  *
  */
 
-import {Socket, isIPv6} from 'net';
+import {Socket, isIP} from 'net';
+import dns from 'dns';
 import dgram from 'dgram';
 import {readFileSync} from 'fs';
 import tls from 'tls';
@@ -267,7 +268,11 @@ export class SecureConnection extends Connection {
   }
 }
 
-/** Largest UDP payload over IPv4 (65,535 - 8 byte UDP - 20 byte IP header). */
+/**
+ * Largest UDP payload over IPv4 (65,535 - 8 byte UDP - 20 byte IP header).
+ * Also used for IPv6 (which allows 65,527) so the limit does not depend on
+ * how the host name resolves.
+ */
 export const MAX_UDP_PAYLOAD_BYTES = 65507;
 
 /**
@@ -278,20 +283,54 @@ export const MAX_UDP_PAYLOAD_BYTES = 65507;
 export class UdpConnection extends Connection {
   private udpSocket: dgram.Socket | undefined;
   private connected = false;
+  private onSocketError: ((error: Error) => void) | undefined;
+  /** Bumped by connect() and close(), so a stale DNS answer is ignored. */
+  private attempt = 0;
 
   connect() {
     super.connect();
+    const attempt = ++this.attempt;
+    const host = this.host;
+    const port = this.port;
+    const literal = isIP(host);
+    if (literal) {
+      this.open(host, literal === 6 ? 'udp6' : 'udp4', port);
+      return;
+    }
+    // Resolve first so a name with only an IPv6 address gets a udp6 socket,
+    // as it would work over TCP.
+    dns.lookup(host, (error, address, family) => {
+      if (attempt !== this.attempt) {
+        return; // closed or reconnected while resolving
+      }
+      if (error) {
+        this.emit(ConnectionEvents.Error, error);
+        return;
+      }
+      this.open(address, family === 6 ? 'udp6' : 'udp4', port);
+    });
+  }
+
+  private open(address: string, type: 'udp4' | 'udp6', port: number) {
     try {
       // A connected UDP socket: send() needs no address, and errors such
       // as ICMP port unreachable are reported on the socket.
-      const socket = dgram.createSocket(isIPv6(this.host) ? 'udp6' : 'udp4');
+      const socket = dgram.createSocket(type);
       this.udpSocket = socket;
-      socket.once('error', (error) => {
+      const onSocketError = (error: Error) => {
+        if (this.udpSocket !== socket) {
+          return;
+        }
         this.connected = false;
         this.emit(ConnectionEvents.Error, error);
-      });
-      socket.connect(this.port, this.host, (error?: Error) => {
-        // DNS and address errors come here, not as an 'error' event.
+      };
+      this.onSocketError = onSocketError;
+      socket.once('error', onSocketError);
+      socket.connect(port, address, (error?: Error) => {
+        if (this.udpSocket !== socket) {
+          return; // closed before it connected
+        }
+        // Address errors come here, not as an 'error' event.
         if (error) {
           this.emit(ConnectionEvents.Error, error);
           return;
@@ -306,12 +345,16 @@ export class UdpConnection extends Connection {
 
   close() {
     this.action = ConnectionActions.Closing;
+    this.attempt++;
     const socket = this.udpSocket;
     this.udpSocket = undefined;
     this.connected = false;
     if (socket) {
-      socket.removeAllListeners();
-      // close() throws when the socket is already closed.
+      // Remove only our own listener: dgram relies on its internal
+      // 'listening' listener to finish a close() called while connecting.
+      if (this.onSocketError) {
+        socket.removeListener('error', this.onSocketError);
+      }
       socket.on('error', () => {});
       try {
         socket.close();
@@ -319,6 +362,7 @@ export class UdpConnection extends Connection {
         // already closed
       }
     }
+    this.onSocketError = undefined;
     this.emit(ConnectionEvents.Closed);
   }
 
@@ -369,7 +413,12 @@ export class UdpConnection extends Connection {
  */
 export function createConnection(options: InstanceOptions): IConnection {
   const raw: unknown = options?.protocol;
-  const protocol = typeof raw === 'string' ? raw.trim().toLowerCase() : raw;
+  let protocol = typeof raw === 'string' ? raw.trim().toLowerCase() : raw;
+  // udp4/udp6 as other transports (e.g. winston-syslog) spell it; the
+  // socket family still follows the host's address.
+  if (protocol === 'udp4' || protocol === 'udp6') {
+    protocol = 'udp';
+  }
   // Before protocol existed the key was ignored, so anything other than
   // 'udp' keeps using TCP; an unknown value only warns.
   if (protocol !== undefined && protocol !== null && protocol !== false && protocol !== '' && protocol !== 'tcp' && protocol !== 'udp') {

@@ -126,7 +126,10 @@ export interface FixedDelayStrategy {
  * in later versions; existing fields keep their meaning.
  */
 export interface LogstashTransportStats {
-  /** Entries dropped because the queue was full (only with max_queue_size). */
+  /**
+   * Entries dropped because the queue was full (only with max_queue_size),
+   * or too large for one datagram (only with protocol: 'udp').
+   */
   dropped: number;
   /** True after 'connected' (TLS handshake done) until the connection fails or closes. */
   connected: boolean;
