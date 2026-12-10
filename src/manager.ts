@@ -82,6 +82,7 @@ export class Manager extends EventEmitter {
     this.connectionCallbacks.set(ConnectionEvents.Error, this.onConnectionError.bind(this));
     this.connectionCallbacks.set(ConnectionEvents.Timeout, this.onConnectionTimeout.bind(this));
     this.connectionCallbacks.set(ConnectionEvents.Drain, this.flush.bind(this));
+    this.connectionCallbacks.set(ConnectionEvents.Dropped, this.onEntryDropped.bind(this) as any);
 
     // Connection retry attributes
     this.retries = 0;
@@ -161,6 +162,7 @@ export class Manager extends EventEmitter {
     this.connection.once(ConnectionEvents.Error, this.connectionCallbacks.get(ConnectionEvents.Error)!);
     this.connection.once(ConnectionEvents.Timeout, this.connectionCallbacks.get(ConnectionEvents.Timeout)!);
     this.connection.on(ConnectionEvents.Drain, this.connectionCallbacks.get(ConnectionEvents.Drain)!);
+    this.connection.on(ConnectionEvents.Dropped, this.connectionCallbacks.get(ConnectionEvents.Dropped)!);
   }
 
   private removeEventListeners() {
@@ -170,6 +172,13 @@ export class Manager extends EventEmitter {
     this.connection.off(ConnectionEvents.Error, this.connectionCallbacks.get(ConnectionEvents.Error)!);
     this.connection.off(ConnectionEvents.Timeout, this.connectionCallbacks.get(ConnectionEvents.Timeout)!);
     this.connection.off(ConnectionEvents.Drain, this.connectionCallbacks.get(ConnectionEvents.Drain)!);
+    this.connection.off(ConnectionEvents.Dropped, this.connectionCallbacks.get(ConnectionEvents.Dropped)!);
+  }
+
+  /** UDP: an entry too large for one datagram was not sent. */
+  private onEntryDropped(info: {reason: string; bytes: number}) {
+    this.droppedTotal++;
+    this.emit('dropped', {count: 1, reason: info.reason, bytes: info.bytes});
   }
 
   private onConnected() {

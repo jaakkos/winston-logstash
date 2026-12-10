@@ -109,7 +109,10 @@ declare module "types" {
      * in later versions; existing fields keep their meaning.
      */
     export interface LogstashTransportStats {
-        /** Entries dropped because the queue was full (only with max_queue_size). */
+        /**
+         * Entries dropped because the queue was full (only with max_queue_size),
+         * or too large for one datagram (only with protocol: 'udp').
+         */
         dropped: number;
         /** True after 'connected' (TLS handshake done) until the connection fails or closes. */
         connected: boolean;
@@ -154,6 +157,16 @@ declare module "types" {
     }
     export interface InstanceOptions extends ConnectionManagerOptions, SecureConnectionOptions {
         ssl_enable?: Boolean;
+        /**
+         * Opt-in UDP. 'udp' sends each entry as one datagram to a Logstash udp
+         * input: no TLS (cannot be combined with ssl_enable), no delivery
+         * guarantee, and entries larger than 65,507 bytes are dropped with a
+         * 'dropped' event. Default: unset or 'tcp' (historical behavior).
+         * Not case-sensitive; any other value warns and uses TCP. Typed to also
+         * accept a plain string so configs that already carried a `protocol`
+         * key keep compiling.
+         */
+        protocol?: 'tcp' | 'udp' | (string & {});
     }
     export interface LogstashOptions extends GenericTransportOptions, GenericTextTransportOptions, InstanceOptions {
         node_name?: string;
@@ -167,7 +180,7 @@ declare module "types" {
 declare module "connection" {
     import { Socket } from 'net';
     import tls from 'tls';
-    import { ConnectionOptions, SecureConnectionOptions } from "types";
+    import { ConnectionOptions, InstanceOptions, SecureConnectionOptions } from "types";
     import { EventEmitter } from 'events';
     export enum ConnectionActions {
         Initializing = "Initializing",
@@ -182,7 +195,9 @@ declare module "connection" {
         ClosedByServer = "connection:closed:by-server",
         Error = "connection:error",
         Timeout = "connection:timeout",
-        Drain = "connection:drain"
+        Drain = "connection:drain",
+        /** UDP only: an entry too large for one datagram was not sent. */
+        Dropped = "connection:dropped"
     }
     export interface IConnection extends EventEmitter {
         connect(): void;
@@ -246,6 +261,34 @@ declare module "connection" {
         static createSecureContextOptions(options: SecureConnectionOptions): tls.ConnectionOptions;
         connect(): void;
     }
+    /**
+     * Largest UDP payload over IPv4 (65,535 - 8 byte UDP - 20 byte IP header).
+     * Also used for IPv6 (which allows 65,527) so the limit does not depend on
+     * how the host name resolves.
+     */
+    export const MAX_UDP_PAYLOAD_BYTES = 65507;
+    /**
+     * Opt-in UDP transport (protocol: 'udp'). Each entry is one datagram. There
+     * is no TLS and no delivery guarantee: Logstash being down or a full
+     * receive buffer loses entries without an error.
+     */
+    export class UdpConnection extends Connection {
+        private udpSocket;
+        private connected;
+        private onSocketError;
+        /** Bumped by connect() and close(), so a stale DNS answer is ignored. */
+        private attempt;
+        connect(): void;
+        private open;
+        close(): void;
+        send(message: string, writeCallback: (error?: Error) => void): boolean;
+        readyToSend(): boolean;
+    }
+    /**
+     * The connection for the transport options: TCP (default), TLS with
+     * ssl_enable, or UDP with protocol: 'udp'.
+     */
+    export function createConnection(options: InstanceOptions): IConnection;
 }
 declare module "retryable-error" {
     export function isPermanentConnectionError(error: unknown): boolean;
@@ -290,6 +333,8 @@ declare module "manager" {
         constructor(options: ConnectionManagerOptions, connection: IConnection);
         private addEventListeners;
         private removeEventListeners;
+        /** UDP: an entry too large for one datagram was not sent. */
+        private onEntryDropped;
         private onConnected;
         private onConnectionClosed;
         private isRetryableError;

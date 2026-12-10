@@ -9,7 +9,7 @@ import Transport from 'winston-transport';
 import {Manager} from './manager';
 import {FORWARDED_MANAGER_EVENTS} from './events';
 import type {LogstashTransportOptions, LogstashTransportStats} from './types';
-import {type IConnection, PlainConnection, SecureConnection} from './connection';
+import {type IConnection, createConnection} from './connection';
 import {safeStringify} from './serialize';
 
 /**
@@ -57,7 +57,7 @@ class LogstashTransport extends Transport {
 
     this.name = 'logstash';
 
-    this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
+    this.connection = createConnection(options);
     this.manager = new Manager(options, this.connection);
     const closeTimeoutMs = options.close_timeout_ms ?? 0;
     const recoveryIntervalMs = options.recovery_interval_ms ?? 0;

@@ -148,7 +148,10 @@ declare namespace LogstashTransport {
      * in later versions; existing fields keep their meaning.
      */
     export interface LogstashTransportStats {
-        /** Entries dropped because the queue was full (only with max_queue_size). */
+        /**
+         * Entries dropped because the queue was full (only with max_queue_size),
+         * or too large for one datagram (only with protocol: 'udp').
+         */
         dropped: number;
         /** True after 'connected' (TLS handshake done) until the connection fails or closes. */
         connected: boolean;
@@ -193,6 +196,16 @@ declare namespace LogstashTransport {
     }
     interface InstanceOptions extends ConnectionManagerOptions, SecureConnectionOptions {
         ssl_enable?: Boolean;
+        /**
+         * Opt-in UDP. 'udp' sends each entry as one datagram to a Logstash udp
+         * input: no TLS (cannot be combined with ssl_enable), no delivery
+         * guarantee, and entries larger than 65,507 bytes are dropped with a
+         * 'dropped' event. Default: unset or 'tcp' (historical behavior).
+         * Not case-sensitive; any other value warns and uses TCP. Typed to also
+         * accept a plain string so configs that already carried a `protocol`
+         * key keep compiling.
+         */
+        protocol?: 'tcp' | 'udp' | (string & {});
     }
     export interface LogstashTransportOptions extends TransportStreamOptions, InstanceOptions {
     }

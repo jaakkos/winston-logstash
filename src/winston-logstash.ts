@@ -9,7 +9,7 @@ const common = require('winston/lib/winston/common');
 import {Manager} from './manager';
 import {FORWARDED_MANAGER_EVENTS} from './events';
 import type {LogstashOptions, LogstashTransportStats} from './types';
-import {type IConnection, PlainConnection, SecureConnection} from './connection';
+import {type IConnection, createConnection} from './connection';
 import {normalizeMeta, safeStringify} from './serialize';
 
 export class Logstash extends Transport {
@@ -33,7 +33,7 @@ export class Logstash extends Transport {
     this.label = options.label || this.node_name;
     this.meta_defaults = Object.assign({}, options.meta);
 
-    this.connection = options.ssl_enable ? new SecureConnection(options) : new PlainConnection(options);
+    this.connection = createConnection(options);
     this.manager = new Manager(options, this.connection);
     // Opt-in (max_queue_size, close_timeout_ms or recovery_interval_ms):
     // acknowledge entries when queued, not when written, as the Winston 3

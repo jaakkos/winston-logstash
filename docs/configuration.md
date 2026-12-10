@@ -22,6 +22,9 @@ The transport automatically handles the following formatting:
 * `socket_timeout_ms`
   * Idle socket timeout in milliseconds. When set to a positive value, an idle socket emits a timeout and the transport retries the connection (same path as other connection errors).
   * Default: unset / `0` (disabled)
+* `protocol`
+  * `'udp'` to send each entry as a UDP datagram instead of over TCP. See [UDP](#udp).
+  * Default: unset / `'tcp'`
 * `hosts`
   * Several Logstash endpoints for failover, as an array of `{host, port}`. See [Multiple hosts (failover)](#multiple-hosts-failover).
   * Default: unset (only `host` and `port` are used)
@@ -52,6 +55,30 @@ new LogstashTransport({
 * The `connected` event gets the entry in use, `{host, port}` (only when `hosts` is set).
 * `null`, `''`, `false` and `[]` count as unset; a numeric string port such as `'5000'` is accepted. `host` is ignored when `hosts` is set, with a warning.
 * Set `socket_timeout_ms` for timely failover past an entry whose address drops packets: otherwise the move to the next entry waits for the operating system's connect timeout (about 2 minutes on Linux). Invalid entries throw a `TypeError` when the transport is created: `hosts` must be a non-empty array, each `host` a non-empty string, each `port` an integer from 1 to 65535.
+
+#### UDP
+
+Set `protocol: 'udp'` to send to a Logstash [udp input](https://www.elastic.co/guide/en/logstash/current/plugins-inputs-udp.html):
+
+``` js
+new LogstashTransport({host: 'logstash', port: 28777, protocol: 'udp'});
+```
+
+``` ruby
+input {
+  udp { port => 28777 codec => json }
+}
+```
+
+Only use it where losing entries is acceptable:
+
+* Each entry is one datagram (one JSON object followed by a newline). Nothing confirms delivery: entries are lost without an error when Logstash is down, restarting, or too busy to read its receive buffer, or when the network drops them.
+* No TLS: `protocol: 'udp'` together with `ssl_enable` throws a `TypeError`.
+* An entry whose JSON line, trailing newline included, is larger than 65,507 bytes (the most one IPv4 datagram can carry; the same limit is used for IPv6), or one the operating system refuses as too large (`EMSGSIZE`; macOS allows 9,216 bytes by default), is not sent. The transport emits `dropped` with `{count: 1, reason: 'message_too_large', bytes}` and counts it in `getStats().dropped`. Logstash's udp input reads up to `buffer_size` bytes (65,536 by default) per datagram.
+* `connected` is emitted once the host name is resolved, not when Logstash answers, so the transport cannot tell that Logstash is down. A host name that does not resolve is a connection error and goes through the usual retries and OFFLINE. When the Logstash host answers with ICMP "port unreachable", every entry sent before that answer arrives is lost (each send itself succeeds), and the transport reconnects after the usual retry delay, moving to the next `hosts` entry if set. Because the reconnect succeeds, the retry count starts again, so a host that is up while Logstash is not makes the transport emit `retrying` again and again rather than go OFFLINE. The exception is the confirm window after a `recovery_interval_ms` probe, where such an error counts as the outage continuing.
+* The socket is IPv4 or IPv6 to match `host`'s address; a host name is resolved first, so a name with only an IPv6 address works.
+* `socket_timeout_ms` does not apply. `hosts`, the queue, recovery and graceful shutdown options work as with TCP.
+* The value is not case-sensitive and surrounding spaces are ignored. `'udp4'` and `'udp6'` count as `'udp'`. Any other value than `'tcp'` or `'udp'` logs a warning and uses TCP; `null`, `false` and `''` count as unset.
 
 ### Retry Options
 
@@ -317,14 +344,14 @@ Events (emitted on the transport, asynchronously on the next tick):
 * `retrying`: the connection failed or was closed by Logstash, and the transport will try again.
 * `error`: unchanged. Emitted once when the transport goes OFFLINE (silent mode). With `recovery_interval_ms`, once per outage.
 * `close_timeout`: a graceful close (with `close_timeout_ms`) reached its deadline. The listener gets `{undelivered}`, the number of entries that were not written. See [Graceful shutdown](#graceful-shutdown).
-* `dropped`: entries were dropped because the bounded queue was full (only with `max_queue_size`, see [Queue and backpressure](#queue-and-backpressure)). The listener gets `{count, reason: 'queue_full'}`, at most once per tick.
+* `dropped`: entries were dropped because the bounded queue was full (only with `max_queue_size`, see [Queue and backpressure](#queue-and-backpressure)). The listener gets `{count, reason: 'queue_full'}`, at most once per tick. With `protocol: 'udp'`, also `{count: 1, reason: 'message_too_large', bytes}` for an entry too large for one datagram (see [UDP](#udp)).
 
 `getStats()` returns a new object on each call. Fields may be added in later versions.
 
 * `connected`: `true` from the `connected` event (after the TLS handshake, when SSL is enabled) until the connection fails or is closed.
 * `queueLength`: log entries not yet written to the socket, including one whose write is in flight.
 * `retries`: connection attempts since the last successful connection. It is `0` on the first `retrying` after an established connection drops, and counts up from there.
-* `dropped`: entries dropped because the bounded queue was full. Always `0` without `max_queue_size`.
+* `dropped`: entries dropped because the bounded queue was full, or (with `protocol: 'udp'`) too large for one datagram. Always `0` without `max_queue_size` or UDP.
 * `silent`: `true` while the transport drops logs: after it went OFFLINE (until it recovers, with `recovery_interval_ms`), or when it was created with `silent: true`.
 
 #### Winston 3.x
