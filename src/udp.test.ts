@@ -85,6 +85,8 @@ describe('protocol option', () => {
 describe('UdpConnection', () => {
   const sockets: dgram.Socket[] = [];
   afterEach(() => {
+    // A failed test must not leave dns/dgram mocked for the next ones.
+    jest.restoreAllMocks();
     sockets.splice(0).forEach((socket) => socket.close());
   });
 
@@ -275,6 +277,36 @@ describe('UdpConnection', () => {
     }
   });
 
+  /** Answers dns.lookup for one made-up name; everything else is real. */
+  function resolveName(name: string, address: string, family: 4 | 6) {
+    // dgram also calls dns.lookup itself (with a family argument) for the
+    // address it connects to, so pass other names through.
+    const lookup = dns.lookup;
+    jest.spyOn(dns, 'lookup').mockImplementation(((host: string, ...args: any[]) => {
+      if (host === name) {
+        process.nextTick(args[args.length - 1], null, address, family);
+        return;
+      }
+      return (lookup as any)(host, ...args);
+    }) as any);
+  }
+
+  test('a host name is resolved first, and an IPv4 answer gets a udp4 socket', async () => {
+    const server = await udpServer();
+    sockets.push(server.socket);
+    const created = trackSockets();
+    resolveName('logstash.ipv4.test', '127.0.0.1', 4);
+    const connection = new UdpConnection({host: 'logstash.ipv4.test', port: server.port});
+    const connected = once(connection, 'connection:connected');
+    connection.connect();
+    await connected;
+    connection.send('named v4\n', () => {});
+    await waitFor(() => server.datagrams.length === 1);
+    connection.close();
+    expect(created.map((entry) => entry.type)).toEqual(['udp4']);
+    expect(server.datagrams).toEqual(['named v4\n']);
+  });
+
   test('a host name is resolved first, and an IPv6 answer gets a udp6 socket', async () => {
     let server;
     try {
@@ -284,9 +316,7 @@ describe('UdpConnection', () => {
     }
     sockets.push(server.socket);
     const created = trackSockets();
-    jest.spyOn(dns, 'lookup').mockImplementation(((_host: string, callback: any) => {
-      process.nextTick(callback, null, '::1', 6);
-    }) as any);
+    resolveName('logstash.ipv6-only.test', '::1', 6);
     try {
       const connection = new UdpConnection({host: 'logstash.ipv6-only.test', port: server.port});
       const connected = once(connection, 'connection:connected');
@@ -321,6 +351,7 @@ describe.each(transports)('%s transport with protocol udp', (_name, create, log)
   let transport: any;
 
   afterEach(() => {
+    jest.restoreAllMocks();
     transport?.close();
     transport = undefined;
     sockets.splice(0).forEach((socket) => socket.close());
