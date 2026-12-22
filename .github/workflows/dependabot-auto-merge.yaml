@@ -4,12 +4,14 @@ on:
   pull_request:
 
 permissions:
+  actions: read
   contents: write
   pull-requests: write
 
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: github.actor == 'dependabot[bot]'
     steps:
       - name: Dependabot metadata
@@ -18,22 +20,10 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # Auto-merge:
-      # - All patch updates (npm and github-actions)
-      # - npm minor updates only (github-actions minor requires manual review)
-      - name: Auto-merge safe updates
-        if: |
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          (steps.metadata.outputs.package-ecosystem == 'npm' && steps.metadata.outputs.update-type == 'version-update:semver-minor')
-        run: gh pr merge --auto --squash "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       # Auto-approve GitHub Actions patch updates
       - name: Auto-approve GitHub Actions patches
         if: |
-          steps.metadata.outputs.package-ecosystem == 'github-actions' &&
+          steps.metadata.outputs.package-ecosystem == 'github_actions' &&
           steps.metadata.outputs.update-type == 'version-update:semver-patch'
         run: gh pr review --approve "$PR_URL"
         env:
@@ -47,9 +37,37 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Auto-merge test-bench updates (any version)
-        if: contains(steps.metadata.outputs.directory, 'test-bench')
-        run: gh pr merge --auto --squash "$PR_URL"
+      # Auto-merge:
+      # - All patch updates (npm and github-actions)
+      # - npm minor updates only (github-actions minor requires manual review)
+      # - test-bench updates (any version)
+      #
+      # fetch-metadata takes the ecosystem from the Dependabot branch name, so
+      # the values are npm_and_yarn and github_actions, not the names used in
+      # dependabot.yml.
+      #
+      # main has no required status checks, so `gh pr merge --auto` merges at
+      # once. Wait for both CI workflows to pass first.
+      - name: Auto-merge once CI passes
+        if: |
+          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+          (steps.metadata.outputs.package-ecosystem == 'npm_and_yarn' && steps.metadata.outputs.update-type == 'version-update:semver-minor') ||
+          contains(steps.metadata.outputs.directory, 'test-bench')
+        run: |
+          for workflow in build-test.yaml integration-test.yaml; do
+            while true; do
+              result=$(gh api "repos/$REPO/actions/workflows/$workflow/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=1" \
+                --jq '.workflow_runs[0] | if . == null then "not started" elif .status == "completed" then .conclusion else "running" end')
+              case "$result" in
+                success) echo "$workflow passed"; break ;;
+                "not started"|running) echo "$workflow: $result"; sleep 20 ;;
+                *) echo "::error::$workflow finished with: $result"; exit 1 ;;
+              esac
+            done
+          done
+          gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
