@@ -10,6 +10,5 @@
     "skipLibCheck": true,
     "types": ["node", "jest"]
   },
-  "include": ["src"],
-  "exclude": ["src/**/*.test.ts"]
+  "include": ["src", "test"]
 }

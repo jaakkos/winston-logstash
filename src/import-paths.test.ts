@@ -10,7 +10,7 @@ import {execFileSync} from 'child_process';
 // cover what is published, not the TypeScript sources.
 
 const root = path.resolve(__dirname, '..');
-const tsc = path.join(root, 'node_modules', 'typescript7', 'bin', 'tsc');
+const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
 
 let consumer: string;
 

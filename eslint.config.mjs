@@ -1,6 +1,7 @@
+import babelParser from '@babel/eslint-parser';
 import js from '@eslint/js';
+import {defineConfig} from 'eslint/config';
 import stylistic from '@stylistic/eslint-plugin';
-import tseslint from 'typescript-eslint';
 import globals from 'globals';
 
 // Rules carried over from eslint-config-google@0.14.0, which is unmaintained
@@ -83,7 +84,7 @@ const googleStyle = {
   },
 };
 
-export default tseslint.config(
+export default defineConfig(
   {
     ignores: [
       'node_modules/**',
@@ -99,7 +100,6 @@ export default tseslint.config(
     ],
   },
   js.configs.recommended,
-  ...tseslint.configs.recommended,
   googleStyle,
   {
     languageOptions: {
@@ -111,18 +111,44 @@ export default tseslint.config(
       sourceType: 'module',
     },
     rules: {
-      '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-unused-vars': 'off',
-      '@typescript-eslint/no-unsafe-function-type': 'off',
-      '@typescript-eslint/no-wrapper-object-types': 'off',
-      '@typescript-eslint/no-empty-object-type': 'off',
-      '@typescript-eslint/no-this-alias': 'off',
-      '@typescript-eslint/no-require-imports': 'off',
-      '@typescript-eslint/ban-ts-comment': 'off',
-      '@typescript-eslint/no-unused-expressions': 'off',
       'no-unused-vars': 'off',
       'no-control-regex': 'off',
       'prefer-const': 'off',
+    },
+  },
+  {
+    // Parsed with Babel, like the build and the tests: typescript-eslint needs
+    // the TypeScript 6 JS API, which TypeScript 7 does not have.
+    files: ['**/*.ts'],
+    languageOptions: {
+      parser: babelParser,
+    },
+    rules: {
+      // Checked by the compiler (npm run typecheck), which understands types.
+      'constructor-super': 'off',
+      'getter-return': 'off',
+      'no-class-assign': 'off',
+      'no-const-assign': 'off',
+      'no-dupe-args': 'off',
+      'no-dupe-class-members': 'off',
+      'no-dupe-keys': 'off',
+      'no-func-assign': 'off',
+      'no-import-assign': 'off',
+      'no-obj-calls': 'off',
+      'no-redeclare': 'off',
+      'no-setter-return': 'off',
+      'no-this-before-super': 'off',
+      'no-undef': 'off',
+      'no-unreachable': 'off',
+      'no-unsafe-negation': 'off',
+    },
+  },
+  {
+    // Only type declarations. With the Babel parser camelcase also reports
+    // interface keys, and the public option names are snake_case.
+    files: ['src/types.ts'],
+    rules: {
+      'camelcase': 'off',
     },
   },
 );
