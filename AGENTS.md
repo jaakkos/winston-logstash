@@ -45,7 +45,8 @@ src/
 - Output: JavaScript in `lib/` (compiled via Babel)
 - Always run `npm run build` after changes
 - Building needs Node >= 22 (Babel 8 / TypeScript 7); the emitted `lib/` still targets Node 18
-- `typescript` is aliased to `@typescript/typescript6` (JS API for ts-jest / typescript-eslint); the TS 7 compiler is installed as `typescript7` and used for `build:types` / `typecheck`
+- `typescript` is TypeScript 7, used for `build:types` and `typecheck`. It has no TypeScript 6 JS API, so don't add tools that need one (ts-jest, ts-loader, typescript-eslint)
+- Jest (babel-jest) and ESLint (`@babel/eslint-parser`) read TypeScript through Babel and do not check types; `npm run typecheck` covers `src/` and `test/`, tests included
 - `lib/index.d.ts` is bundled from per-file declarations by `scripts/build-index-dts.js` (TS 7 removed `outFile`) and must stay byte-compatible
 - Use `import type` for type-only imports (Babel 8 no longer elides them, which would add runtime `require`s)
 
