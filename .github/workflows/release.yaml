@@ -46,6 +46,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Jest no longer checks types (Babel strips them).
+      - name: Check types
+        run: npm run typecheck
+
       - name: Run tests
         run: npm test
 
