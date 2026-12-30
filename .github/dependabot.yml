@@ -20,6 +20,14 @@ updates:
           - "patch"
       production-dependencies:
         dependency-type: "production"
+    ignore:
+      # The Winston 2.x transport is built and tested against Winston 2.x;
+      # Winston 3.x is installed separately as winston3
+      - dependency-name: "winston"
+        update-types: ["version-update:semver-major"]
+      # Matches the oldest supported Node version (engines: node >=18)
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
